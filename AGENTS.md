@@ -1,6 +1,6 @@
 # AGENTS.md — AI Agent Instructions for Emboss
 
-Emboss is a Gantt chart library published as `@emboss-js/core`. Open-core model: free base + paid Organize bundle.
+Emboss is a Gantt chart library published as `@emboss-js/core`. Open-core model: free base + Organize, a paid package in its own repo.
 
 ## Architecture
 
@@ -10,34 +10,24 @@ Emboss is a Gantt chart library published as `@emboss-js/core`. Open-core model:
 - **Renderers return DOM.** `BarRenderer`, `SidebarRenderer`, `HeaderRenderer` — they take data, return elements. No virtual DOM, no diffing. `innerHTML` replacement each cycle.
 - **Date math comes from Frappe Gantt.** `src/core/dates.ts` and `src/core/drag.ts` are ported from Frappe v1. Don't rewrite them.
 
-## Project Structure
+## Two repos
+
+- **This one is public and MIT**, published as `@emboss-js/core`. Nothing from Organize may be added here, not in code, docs, demos or commit history. `test/boundary.test.ts` checks `src/`.
+- **Organize is private**, package `@emboss-js/organize`. It uses only what `src/index.ts` exports.
 
 ```
 src/
-├── core/           # Free (MIT)
-│   ├── index.ts    # Emboss class, render cycle, EmbossConfig
-│   ├── types.ts    # Row, EmbossState, Scale, EmbossExtension, EmbossInstance, EmbossEvents
-│   ├── state.ts    # createState, calcScale, recalcHidden
-│   ├── dates.ts    # Date math (from Frappe)
-│   ├── drag.ts     # Drag handling (from Frappe)
-│   ├── renderers/  # bar.ts, header.ts, grid.ts
-│   └── themes/     # grayscale.css, dark.css, vivid.css
-├── extensions/
-│   ├── free/       # todayMarker, tooltips, dependencyArrows
-│   └── paid/
-│       ├── organize/  # sidebar, phases, milestones, inlineEdit
-│       └── columns/   # columns (duration + dates)
-├── license.ts      # Soft enforcement — console warn, never breaks functionality
-└── index.ts        # Package entry, re-exports
+├── core/           # Emboss class, types, state, dates, drag, renderers, themes
+├── extensions/free # todayMarker, tooltips, dependencyArrows
+└── index.ts        # Package entry
+examples/starter/   # Starter adapter, ships in the npm package
+web/                # getemboss.io
 ```
 
-## Licensing Model
-
-- **Free (MIT):** Core rendering, views (day/week/month/quarter), drag, grayscale + dark themes, free extensions.
-- **Organize (commercial):** Density modes (dense/presentation — working is free), glass bar finish, vivid theme, sidebar, phases, milestones, inline edit, columns.
-- License key format: `EMB-{FLAGS}-{YYYYMMDD}-{checksum}`. The `O` flag unlocks all Organize features including columns.
-- `setDensity()` gates dense/presentation behind `checkLicense('organize')`. Working density is always free.
-- Enforcement is soft: console warning, extension silently doesn't register. Never breaks the chart.
+What the free part does for Organize:
+- `check(licenseKey)` on an extension: on false it is left out, and the chart goes on.
+- `look` (`BarLook`): colors and the phase bar. With one, core adds the class `emboss-organize` and allows dense and presentation rows.
+- Without it, asking for any of that gives one console line. It never breaks the chart.
 
 ## Key Patterns
 
@@ -55,19 +45,22 @@ export const myExtension: EmbossExtension = {
 
 **Row height varies by type.** Phase rows use 32px in presentation mode (vs 60px for tasks). Any code positioning rows vertically must accumulate heights per-row, not multiply by a uniform `scale.rowHeight`.
 
-**Phase color resolution:** Vivid mode assigns colors from an 8-color palette based on phase index. Child rows inherit their parent phase's color.
+**Vivid mode is a CSS class, not a theme.** `emboss-vivid` on the container, on top of grayscale or dark. It only does something with Organize.
+
+**Rows that move along.** Dragging emits `onDragFollow(row, ids)`; an extension adds ids of rows that should move too. After a drag, `onRowsUpdated(rows)` fires once with all of them.
 
 ## Constraints
 
-- Core + free extensions: under 3,000 lines. Organize bundle: under 1,500.
+- Core + free extensions: under 3,000 lines.
 - No abstraction layers, utility classes, base classes, or factories. Plain functions, plain objects.
-- Do not build: swimlanes, critical path, baseline comparison, export, subtask nesting, server-side validation, framework wrappers, undo/redo, keyboard nav.
+- Do not build: swimlanes, critical path, baseline comparison, export, server-side validation, framework wrappers, undo/redo.
 
 ## Testing
 
 ```bash
-npm test        # vitest, 57 tests
+npm test        # vitest
 npm run build   # tsup → dist/
+npm run examples # builds, then opens examples/starter/
 ```
 
-Tests use jsdom. Test files in `test/`. License gating, extension registration, and sidebar interactions are all covered.
+Tests use happy-dom. Test files in `test/`.

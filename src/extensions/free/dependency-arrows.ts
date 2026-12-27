@@ -2,42 +2,31 @@
  * @emboss-js/core — extensions/free/dependency-arrows.ts
  * CONTRACT: Section 7 (dependency arrows)
  *
- * SVG overlay, z-index 15. HIDDEN by default, shown on bar hover.
+ * An SVG behind the bars, one line per dependency: from the end of the row that comes first to the
+ * start of the row that waits for it, with right angles, rounded corners and an arrowhead. From a
+ * diamond the line goes straight up or down, so it doesn't cross the name. Hidden rows have no lines.
  *
- * Routing: start-to-start (left edge → left edge)
- * Path: horizontal left to gutter, vertical to target row, horizontal right to target start.
- * Right-angle routing with rounded joins.
+ * `dependencyLines` in the chart's config, or chart.setDependencyLines():
+ * - 'hover' (default): a bar's lines show while the pointer is on it.
+ * - 'always': the lines stay, and the ones of the bar under the pointer get stronger.
  *
- * Status styling:
- * - Active (source done/active, target active): solid 1.5px, var(--emboss-ink-3), opacity 0.65
- * - Future (target upcoming): dashed (5 3), var(--emboss-ink-4), opacity 0.5
- * - Completed (both done): solid 1.2px, var(--emboss-ink-5), opacity 0.4
- *
- * Hover: all paths render opacity:0. When hoveredRow matches, set inline opacity.
- * No endpoint circles — paths only, keeps labels clean.
- * Transition: opacity 0.2s
+ * The line says where the two rows stand:
+ * - both done: thin and faint
+ * - the waiting row has not started: dotted (dashed next to Organize)
+ * - anything else, so work is under way: solid
+ * The arrowhead is a path of its own, so the dashes don't break it up. Lines that always show are
+ * drawn stronger than lines that show on hover, so they can be read in the light and the dark look.
  */
 
 import type { EmbossExtension, Row, Scale, EmbossState } from '../../core/types'
-
-interface ArrowStyle {
-  stroke: string
-  width: number
-  dash: string
-  opacity: number
-}
-
-function getArrowStyle(source: Row, target: Row): ArrowStyle {
-  if (source.status === 'done' && target.status === 'done') {
-    return { stroke: 'var(--emboss-ink-5)', width: 1.2, dash: '', opacity: 0.4 }
-  }
-  if (target.status === 'upcoming') {
-    return { stroke: 'var(--emboss-ink-4)', width: 1.5, dash: '5 3', opacity: 0.5 }
-  }
-  return { stroke: 'var(--emboss-ink-3)', width: 1.5, dash: '', opacity: 0.65 }
-}
+import { rowHeight } from '../../core/state'
 
 const SVG_NS = 'http://www.w3.org/2000/svg'
+
+function lineState(source: Row, target: Row): 'done' | 'upcoming' | 'active' {
+  if (source.status === 'done' && target.status === 'done') return 'done'
+  return target.status === 'upcoming' ? 'upcoming' : 'active'
+}
 
 export const dependencyArrows: EmbossExtension = {
   name: 'dependency-arrows',
@@ -50,59 +39,52 @@ export const dependencyArrows: EmbossExtension = {
       const body = container.querySelector('.emboss-body') as HTMLElement | null
       if (!body) return
 
-      const visibleRows = state.rows.filter(r => !r.hidden)
+      const visibleRows = state.visibleRows
       const rowIndex = new Map<string, number>()
-      visibleRows.forEach((r, i) => rowIndex.set(r.id, i))
+      const middle: number[] = [] // rows can differ in height
+      let height = 0
+      visibleRows.forEach((r, i) => {
+        const h = rowHeight(r, state)
+        rowIndex.set(r.id, i)
+        middle.push(height + h / 2)
+        height += h
+      })
 
       // Create or reuse SVG
       if (!svg) {
         svg = document.createElementNS(SVG_NS, 'svg')
         svg.classList.add('emboss-dep')
+        svg.setAttribute('aria-hidden', 'true')
       }
       svg.setAttribute('width', String(scale.totalDays * scale.dayWidth))
-      svg.setAttribute('height', String(visibleRows.length * scale.rowHeight))
+      svg.setAttribute('height', String(height))
+      svg.classList.toggle('emboss-dep-always', state.dependencyLines === 'always')
       svg.innerHTML = ''
 
-      // Build arrows
-      const gutter = 12 // horizontal gutter offset for routing
-      const r = 4 // rounded corner radius
-
       for (const target of visibleRows) {
-        if (!target.dependencies || target.dependencies.length === 0) continue
-        const tIdx = rowIndex.get(target.id)
-        if (tIdx === undefined) continue
+        if (!target.dependencies || target.dependencies.length === 0 || target.undated) continue
+        const tIdx = rowIndex.get(target.id)!
 
         for (const depId of target.dependencies) {
           const sIdx = rowIndex.get(depId)
-          if (sIdx === undefined) continue
-          const source = visibleRows[sIdx]
-
-          // Start-to-start: left edge of source → left edge of target
-          const sx = source.start * scale.dayWidth
-          const sy = sIdx * scale.rowHeight + scale.rowHeight / 2
-          const tx = target.start * scale.dayWidth
-          const ty = tIdx * scale.rowHeight + scale.rowHeight / 2
-
-          // Route: go left to gutter, then vertical, then right to target
-          const gutterX = Math.min(sx, tx) - gutter
-          const style = getArrowStyle(source, target)
-
-          // Build path with rounded corners
-          const path = buildPath(sx, sy, tx, ty, gutterX, r)
-
-          const pathEl = document.createElementNS(SVG_NS, 'path')
-          pathEl.setAttribute('d', path)
-          pathEl.setAttribute('fill', 'none')
-          pathEl.setAttribute('stroke', style.stroke)
-          pathEl.setAttribute('stroke-width', String(style.width))
-          pathEl.setAttribute('stroke-linecap', 'round')
-          pathEl.setAttribute('stroke-linejoin', 'round')
-          if (style.dash) pathEl.setAttribute('stroke-dasharray', style.dash)
-          pathEl.dataset.f = source.id
-          pathEl.dataset.t = target.id
-          pathEl.dataset.depOpacity = String(style.opacity)
-          pathEl.style.opacity = '0'
-          svg.appendChild(pathEl)
+          if (sIdx === undefined || visibleRows[sIdx].undated) continue
+          const source = visibleRows[sIdx], side = tIdx > sIdx ? 1 : -1, diamond = source.type === 'milestone' && !source.duration
+          const line = document.createElementNS(SVG_NS, 'g')
+          const paths = endToStart(
+            Math.max(source.start * scale.dayWidth + (diamond ? 0 : 12), (source.start + source.duration) * scale.dayWidth), middle[sIdx] + (diamond ? 13 * side : 0),
+            target.start * scale.dayWidth, middle[tIdx],
+            middle[tIdx] - side * rowHeight(target, state) / 2,
+            diamond ? 0 : source.outcome && state.collapsed[source.id] ? 30 : 12, container.classList.contains('emboss-organize') ? 4 : 10, // past the diamond at its end
+          )
+          for (const d of paths) {
+            const path = document.createElementNS(SVG_NS, 'path')
+            path.setAttribute('d', d)
+            line.appendChild(path)
+          }
+          line.dataset.f = source.id
+          line.dataset.t = target.id
+          line.dataset.state = lineState(source, target)
+          svg.appendChild(line)
         }
       }
 
@@ -110,70 +92,63 @@ export const dependencyArrows: EmbossExtension = {
       if (!svg.parentElement || svg.parentElement !== body) {
         body.appendChild(svg)
       }
-
-      // Apply hover highlighting
-      applyHover(svg, state.hoveredRow)
+      highlight(svg, state.hoveredRow)
     })
 
     // Update highlights on hover without full re-render
     emboss.on('onHover', (_row: Row | null) => {
-      if (svg) applyHover(svg, emboss.state.hoveredRow)
+      if (svg) highlight(svg, emboss.state.hoveredRow)
     })
   },
 
   styles: `
-    svg.emboss-dep { position: absolute; top: 0; left: 0; pointer-events: none; z-index: 15; overflow: visible; }
-    svg.emboss-dep path { transition: opacity 0.2s; }
+    svg.emboss-dep { position: absolute; top: 0; left: 0; pointer-events: none; z-index: 0; overflow: visible; }
+    svg.emboss-dep g { opacity: 0; transition: opacity 0.2s; }
+    svg.emboss-dep path {
+      fill: none; stroke: var(--emboss-ink-3); stroke-width: 1.5px; stroke-linecap: round; stroke-linejoin: round;
+      transition: stroke 0.15s;
+    }
+    svg.emboss-dep g[data-state=upcoming] path:first-child { stroke-dasharray: 5 3; stroke-linecap: butt; }
+    svg.emboss-dep g[data-state=upcoming] path { stroke: var(--emboss-ink-4); }
+    svg.emboss-dep g[data-state=done] path { stroke: var(--emboss-ink-5); stroke-width: 1.2px; }
+    .emboss:not(.emboss-organize) svg.emboss-dep path { stroke-width: 1.2px; }
+    .emboss:not(.emboss-organize) svg.emboss-dep g[data-state=upcoming] path:first-child { stroke-width: 1.5px; stroke-dasharray: 0.5 4; stroke-linecap: round; }
+    svg.emboss-dep g.emboss-dep-on { opacity: 0.65; }
+    svg.emboss-dep g.emboss-dep-on[data-state=upcoming] { opacity: 0.5; }
+    svg.emboss-dep g.emboss-dep-on[data-state=done] { opacity: 0.4; }
+    svg.emboss-dep-always g[data-state] { opacity: 1; }
+    svg.emboss-dep-always g[data-state=done] path { stroke: var(--emboss-ink-4); }
+    svg.emboss-dep-always g[data-state=upcoming] path { stroke: var(--emboss-ink-3); }
+    svg.emboss-dep-always g.emboss-dep-on[data-state] { opacity: 1; }
+    svg.emboss-dep-always.emboss-dep g.emboss-dep-on[data-state] path { stroke: var(--emboss-ink); stroke-width: 2.25px; }
   `,
 }
 
-function applyHover(svg: SVGSVGElement, hoveredRow: string | null): void {
-  const els = svg.querySelectorAll('path')
-  for (const el of els) {
-    const ds = (el as SVGElement).dataset
-    if (hoveredRow && (ds.f === hoveredRow || ds.t === hoveredRow)) {
-      ;(el as SVGElement).style.opacity = ds.depOpacity || '0.65'
-    } else {
-      ;(el as SVGElement).style.opacity = '0'
-    }
+/** Marks the lines from and to the bar under the pointer. */
+function highlight(svg: SVGSVGElement, hoveredRow: string | null): void {
+  for (const line of svg.querySelectorAll('g')) {
+    line.classList.toggle('emboss-dep-on', !!hoveredRow && (line.dataset.f === hoveredRow || line.dataset.t === hoveredRow))
   }
 }
 
-function buildPath(
-  sx: number, sy: number,
-  tx: number, ty: number,
-  gutterX: number,
-  r: number,
-): string {
-  // Start-to-start routing: source left edge → gutter → vertical → target left edge
-  // All right-angle with rounded corners
+/** From the end of one bar to the start of another: the line and its arrowhead. All corners are right angles. `out`: how far it runs before it may turn; with 0 it turns at once. */
+export function endToStart(sx: number, sy: number, tx: number, ty: number, edge: number, out: number, corner = 4): [string, string] {
+  const tip = tx - 2
+  const points: [number, number][] = [[sx, sy]]
+  const turn = tip - 12
+  if (turn >= sx + out) points.push([out ? turn : sx, sy], [out ? turn : sx, ty])
+  // It starts before the other one ends: go around, along the line between the two rows
+  else points.push([sx + out, sy], [sx + out, edge], [turn, edge], [turn, ty])
+  points.push([tip, ty])
 
-  if (Math.abs(sy - ty) < 1) {
-    // Same row — horizontal line through gutter
-    return `M ${sx} ${sy} H ${gutterX} H ${tx}`
+  let d = `M ${sx} ${sy}`
+  for (let i = 1; i < points.length; i++) {
+    const [x, y] = points[i]
+    const next = points[i + 1]
+    if (!next) { d += ` L ${x} ${y}`; break }
+    const [px, py] = points[i - 1]
+    const r = Math.min(corner, (Math.abs(x - px) + Math.abs(y - py)) / 2, (Math.abs(next[0] - x) + Math.abs(next[1] - y)) / 2)
+    d += ` L ${x - Math.sign(x - px) * r} ${y - Math.sign(y - py) * r} Q ${x} ${y} ${x + Math.sign(next[0] - x) * r} ${y + Math.sign(next[1] - y) * r}`
   }
-
-  const goingDown = ty > sy
-  const midY = goingDown ? ty : ty
-
-  // Clamp radius to available space
-  const availH = Math.abs(sx - gutterX)
-  const availV = Math.abs(ty - sy)
-  const cr = Math.min(r, availH, availV / 2)
-
-  // Path segments:
-  // 1. Horizontal from source to gutter (with rounded turn into vertical)
-  // 2. Vertical from source row to target row (with rounded turn into horizontal)
-  // 3. Horizontal from gutter to target
-
-  const d = goingDown ? 1 : -1
-
-  return [
-    `M ${sx} ${sy}`,
-    `H ${gutterX + cr}`,
-    `Q ${gutterX} ${sy} ${gutterX} ${sy + d * cr}`,
-    `V ${ty - d * cr}`,
-    `Q ${gutterX} ${ty} ${gutterX + cr} ${ty}`,
-    `H ${tx}`,
-  ].join(' ')
+  return [d, `M ${tip - 5} ${ty - 4} L ${tip} ${ty} L ${tip - 5} ${ty + 4}`]
 }

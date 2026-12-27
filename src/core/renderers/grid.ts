@@ -10,7 +10,7 @@
  */
 
 import type { Row, Scale, EmbossState } from '../types'
-import { addDays, isWeekend } from '../dates'
+import { addDays, formatDate, isWeekend } from '../dates'
 
 export function renderGrid(scale: Scale, state: EmbossState, visibleRowCount: number, rowHeights?: number[]): HTMLElement {
   const el = document.createElement('div')
@@ -20,16 +20,20 @@ export function renderGrid(scale: Scale, state: EmbossState, visibleRowCount: nu
     ? rowHeights.reduce((sum, h) => sum + h, 0)
     : visibleRowCount * scale.rowHeight
 
-  // Vertical lines + weekend shading
+  const { holidays, markWeekends } = state.settings
+
+  // Vertical lines + shading of weekends and holidays
   for (let d = 0; d < scale.totalDays; d++) {
     const date = addDays(scale.startDate, d)
     const x = d * scale.dayWidth
     const weekend = isWeekend(date)
 
     // Weekend shading — full-height background stripe
-    if (weekend && state.settings.markWeekends) {
+    const holiday = holidays[formatDate(date)]
+    if ((weekend && markWeekends) || holiday !== undefined) {
       const shade = document.createElement('div')
       shade.className = 'emboss-grid-weekend'
+      if (holiday !== undefined) shade.classList.add('emboss-grid-holiday')
       shade.style.cssText = `left:${x}px;width:${scale.dayWidth}px;height:${totalHeight}px;`
       el.appendChild(shade)
     }
@@ -105,6 +109,10 @@ export const GRID_STYLES = `
 .emboss-dark .emboss-grid-weekend {
   background: rgba(255, 255, 255, 0.025);
 }
+.emboss-grid .emboss-grid-holiday, .emboss-dark .emboss-grid .emboss-grid-holiday {
+  opacity: 1;
+  background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--emboss-ink) 13%, transparent) 0 1px, color-mix(in srgb, var(--emboss-ink) 4%, transparent) 1px 5px);
+}
 .emboss-grid-vline {
   position: absolute;
   top: 0;
@@ -122,6 +130,8 @@ export const GRID_STYLES = `
   background: var(--emboss-ink);
   opacity: var(--emboss-grid-opacity);
 }
+/* White space separates the rows; next to Organize's list the lines help */
+.emboss:not(.emboss-organize) .emboss-grid-hline { display: none; }
 /* Zebra stripe (dense mode) */
 .emboss-grid-stripe {
   position: absolute;

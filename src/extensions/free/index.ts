@@ -7,3 +7,4 @@
 export { todayMarker } from './today-marker'
 export { tooltips } from './tooltips'
 export { dependencyArrows } from './dependency-arrows'
+export { drawDependencies } from './draw-dependencies'

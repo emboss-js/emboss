@@ -1,12 +1,17 @@
 {
   "name": "@emboss-js/core",
-  "version": "0.1.1",
-  "description": "The Tiptap of Gantt charts. Beautiful, extensible, open core.",
+  "version": "0.3.0",
+  "description": "Project plans people want to read, for your app. A timeline (Gantt chart) with a free, open source core.",
+  "homepage": "https://getemboss.io",
   "main": "dist/index.js",
   "module": "dist/index.mjs",
   "types": "dist/index.d.ts",
   "files": [
-    "dist"
+    "dist",
+    "docs/guide",
+    "examples/starter",
+    "CHANGELOG.md",
+    "LICENSE"
   ],
   "exports": {
     ".": {
@@ -19,30 +24,27 @@
       "import": "./dist/extensions/free/index.mjs",
       "require": "./dist/extensions/free/index.js"
     },
-    "./extensions/organize": {
-      "types": "./dist/extensions/paid/organize/index.d.ts",
-      "import": "./dist/extensions/paid/organize/index.mjs",
-      "require": "./dist/extensions/paid/organize/index.js"
-    },
-    "./extensions/organize/vivid.css": "./dist/themes/vivid.css",
-    "./extensions/columns": {
-      "types": "./dist/extensions/paid/columns/index.d.ts",
-      "import": "./dist/extensions/paid/columns/index.mjs",
-      "require": "./dist/extensions/paid/columns/index.js"
-    },
     "./themes/grayscale.css": "./dist/themes/grayscale.css",
     "./themes/dark.css": "./dist/themes/dark.css"
   },
   "scripts": {
-    "build": "tsup && mkdir -p dist/themes && cp src/core/themes/grayscale.css src/core/themes/dark.css src/core/themes/vivid.css dist/themes/",
+    "build": "tsup && mkdir -p dist/themes && cp src/core/themes/*.css dist/themes/",
     "dev": "tsup --watch",
-    "test": "vitest"
+    "examples": "npm run build && vite --open /examples/starter/",
+    "test": "vitest",
+    "prepublishOnly": "npm run build"
   },
   "keywords": [
     "gantt",
-    "chart",
+    "gantt-chart",
     "timeline",
     "project-management",
+    "project-plan",
+    "roadmap",
+    "milestones",
+    "dependencies",
+    "drag-and-drop",
+    "typescript",
     "emboss"
   ],
   "license": "MIT",

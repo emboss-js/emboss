@@ -12,6 +12,7 @@
 
 import type { EmbossExtension, Row, Scale, EmbossState } from '../../core/types'
 import { addDays } from '../../core/dates'
+import { isVividOn } from '../../core/renderers/bar'
 
 const AVATAR_PALETTE = ['#3b82f6', '#8b5cf6', '#ec4899', '#f59e0b', '#10b981', '#ef4444', '#06b6d4', '#f97316']
 
@@ -19,6 +20,11 @@ function hashToColor(name: string): string {
   let hash = 0
   for (const char of name) hash = ((hash << 5) - hash + char.charCodeAt(0)) | 0
   return AVATAR_PALETTE[Math.abs(hash) % AVATAR_PALETTE.length]
+}
+
+/** Names come from the app's own data, so they are never trusted as HTML. */
+function esc(text: string): string {
+  return text.replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`)
 }
 
 function getInitials(name: string): string {
@@ -32,14 +38,14 @@ function avatarHTML(row: Row, isVivid: boolean): string {
     ? (row.assigneeColor || hashToColor(row.assignee!))
     : '#9ca3af'
   const initials = getInitials(row.assignee!)
-  return `<div style="width:22px;height:22px;border-radius:50%;background:${bg};position:relative;flex-shrink:0;overflow:hidden"><span style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:10px;font-weight:700;color:#ffffff;text-shadow:0 1px 2px rgba(0,0,0,0.4),0 0 4px rgba(0,0,0,0.2);letter-spacing:0.5px">${initials}</span><span style="position:absolute;top:0;left:0;right:0;height:50%;border-radius:11px 11px 0 0;background:linear-gradient(180deg,rgba(255,255,255,0.35) 0%,transparent 100%);pointer-events:none"></span></div>`
+  return `<div style="width:22px;height:22px;border-radius:50%;background:${esc(bg)};position:relative;flex-shrink:0;overflow:hidden"><span style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:10px;font-weight:700;color:#ffffff;text-shadow:0 1px 2px rgba(0,0,0,0.4),0 0 4px rgba(0,0,0,0.2);letter-spacing:0.5px">${esc(initials)}</span><span style="position:absolute;top:0;left:0;right:0;height:50%;border-radius:11px 11px 0 0;background:linear-gradient(180deg,rgba(255,255,255,0.35) 0%,transparent 100%);pointer-events:none"></span></div>`
 }
 
-function formatRange(startDate: Date, start: number, duration: number): string {
+function formatRange(startDate: Date, start: number, duration: number, locale = 'en-US'): string {
   const from = addDays(startDate, start)
   const to = addDays(startDate, start + duration - 1)
   const opts: Intl.DateTimeFormatOptions = { month: 'short', day: 'numeric' }
-  return `${from.toLocaleDateString('en-US', opts)} – ${to.toLocaleDateString('en-US', opts)}`
+  return `${from.toLocaleDateString(locale, opts)} – ${to.toLocaleDateString(locale, opts)}`
 }
 
 function statusLabel(status: string): string {
@@ -72,26 +78,32 @@ export const tooltips: EmbossExtension = {
       return tip
     }
 
-    function show(row: Row, x: number, y: number) {
+    function show(hovered: Row, x: number, y: number) {
+      // As drawn: extensions may have worked out the dates or the progress
+      const row = emboss.state.visibleRows.find(r => r.id === hovered.id) ?? hovered
       const el = ensureTip()
       el.classList.toggle('emboss-tip-dark', emboss.state.theme === 'dark')
       const { scale } = emboss.state
-      const range = row.duration > 0 ? formatRange(scale.startDate, row.start, row.duration) : ''
-      const progressBar = row.type !== 'phase'
+      const range = row.duration > 0 ? formatRange(scale.startDate, row.start, row.duration, emboss.state.locale) : ''
+      // A milestone is reached or not. Progress toward it only shows when the chart shows it too.
+      const isPoint = row.type === 'milestone' && !row.duration
+      const hasProgress = row.type !== 'phase' && (!isPoint || !!(emboss as any).options?.milestones?.showProgress)
+      const progressBar = hasProgress
         ? `<div class="emboss-tip-bar"><div class="emboss-tip-fill" style="width:${row.progress}%"></div></div>`
         : ''
 
       el.innerHTML = `
-        ${row.phaseName ? `<div class="emboss-tip-phase">${row.phaseName}</div>` : ''}
-        <div class="emboss-tip-name">${row.name}</div>
+        ${row.phaseName ? `<div class="emboss-tip-phase">${esc(row.phaseName)}</div>` : ''}
+        <div class="emboss-tip-name">${esc(row.name)}</div>
         <div class="emboss-tip-row">
           <span class="emboss-tip-dot" style="background:${statusDotColor(row.status)}"></span>
           <span>${statusLabel(row.status)}</span>
-          ${row.progress > 0 && row.progress < 100 ? `<span class="emboss-tip-pct">${row.progress}%</span>` : ''}
+          ${hasProgress && !isPoint && row.progress > 0 && row.progress < 100 ? `<span class="emboss-tip-pct">${row.progress}%</span>` : ''}
         </div>
+        ${hasProgress && isPoint ? `<div class="emboss-tip-range">${row.progress}% of the work toward it is done</div>` : ''}
         ${range ? `<div class="emboss-tip-range">${range}</div>` : ''}
         ${progressBar}
-        ${row.assignee ? `<div class="emboss-tip-assignee">${avatarHTML(row, isVivid)}<span>${row.assignee}</span></div>` : ''}
+        ${row.assignee ? `<div class="emboss-tip-assignee">${avatarHTML(row, isVivid)}<span>${esc(row.assignee)}</span></div>` : ''}
       `
 
       position(el, x, y)
@@ -122,7 +134,10 @@ export const tooltips: EmbossExtension = {
       if (hideTimer) { clearTimeout(hideTimer); hideTimer = null }
       if (showTimer) { clearTimeout(showTimer); showTimer = null }
 
-      if (row && row.type !== 'phase' && emboss.state.density !== 'presentation') {
+      // A finger has no hover: a tap would leave the tooltip hanging there
+      const noHover = window.matchMedia?.('(hover: none)').matches
+
+      if (row && !noHover && row.type !== 'phase' && emboss.state.density !== 'presentation') {
         currentRow = row
         showTimer = setTimeout(() => {
           if (currentRow) show(currentRow, lastX, lastY)
@@ -132,12 +147,14 @@ export const tooltips: EmbossExtension = {
       }
     })
 
+    emboss.on('onDestroy', () => { hide(); tip?.remove() })
+
     // Track mouse position
     let lastX = 0
     let lastY = 0
 
     emboss.on('afterRender', (container: HTMLElement) => {
-      isVivid = container.classList.contains('emboss-vivid')
+      isVivid = isVividOn(container)
       const barsEl = container.querySelector('.emboss-bars')
       if (!barsEl || (barsEl as any).__embossTipWired) return
       ;(barsEl as any).__embossTipWired = true

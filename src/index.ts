@@ -4,15 +4,15 @@
  * Usage:
  *   import { Emboss, todayMarker, tooltips, dependencyArrows } from '@emboss-js/core'
  *
- * Paid extensions via sub-path imports:
- *   import { sidebar, milestones } from '@emboss-js/core/extensions/organize'
- *   import { columns } from '@emboss-js/core/extensions/columns'
+ * Organize, the paid extensions, is a separate package: https://getemboss.io/pricing
  */
 
 export { Emboss } from './core/index'
 export type { EmbossConfig } from './core/index'
 export type {
   Row,
+  RowInput,
+  RowType,
   EmbossState,
   Scale,
   EmbossExtension,
@@ -22,10 +22,16 @@ export type {
   SidebarRenderer,
   BarRenderer,
   HeaderRenderer,
+  LevelsConfig, BrandConfig, LinksConfig,
+  LevelInfo,
+  LevelLook,
+  BarLook,
 } from './core/types'
 
 // Free extensions — named exports
-export { todayMarker, tooltips, dependencyArrows } from './extensions/free/index'
+export { todayMarker, tooltips, dependencyArrows, drawDependencies } from './extensions/free/index'
 
-// License
-export { setLicense, generateKey } from './license'
+// For extensions
+export { rowHeight } from './core/state'
+export { endToStart } from './extensions/free/dependency-arrows'
+export { addDays } from './core/dates'

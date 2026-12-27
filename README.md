@@ -1,13 +1,13 @@
-# @emboss-js/core
+# Emboss
 
-**The Tiptap of Gantt charts.** Beautiful, extensible, open core.
+**Project plans people want to read, for your app.** A timeline (Gantt chart) with a free, open source core.
 
 [![npm version](https://img.shields.io/npm/v/@emboss-js/core)](https://www.npmjs.com/package/@emboss-js/core)
-[![license](https://img.shields.io/npm/l/@emboss-js/core)](./LICENSE)
-[![bundle size](https://img.shields.io/bundlephobia/minzip/@emboss-js/core)](https://bundlephobia.com/package/@emboss-js/core)
+[![license](https://img.shields.io/npm/l/@emboss-js/core)](https://github.com/emboss-js/emboss/blob/main/LICENSE)
 
-<!-- TODO: screenshot — hero.png: week view, grayscale theme, sidebar visible, ~6 rows -->
-![Emboss Gantt chart](assets/screenshots/hero.png)
+![A timeline of an event: finished work is pressed into the paper, work under way is raised, and what comes later is an outline](https://raw.githubusercontent.com/emboss-js/emboss/main/assets/screenshots/hero.webp)
+
+[Website](https://getemboss.io) · [Docs](https://getemboss.io/docs) · [Starter example](https://github.com/emboss-js/emboss/tree/main/examples/starter) · [What's new](https://github.com/emboss-js/emboss/blob/main/CHANGELOG.md)
 
 ## Install
 
@@ -15,150 +15,66 @@
 npm install @emboss-js/core
 ```
 
-## Quick Start
+Works with any framework, or none. It has no dependencies.
+
+## Quick start
 
 ```js
 import { Emboss } from '@emboss-js/core'
 import '@emboss-js/core/themes/grayscale.css'
 
 const chart = new Emboss('#gantt', [
-  { id: '1', type: 'task', name: 'Research',    start: 0,  duration: 5,  progress: 100, depth: 0, parentId: null, collapsed: false, hidden: false, status: 'done',     dependencies: [] },
-  { id: '2', type: 'task', name: 'Design',      start: 5,  duration: 8,  progress: 60,  depth: 0, parentId: null, collapsed: false, hidden: false, status: 'active',   dependencies: ['1'] },
-  { id: '3', type: 'task', name: 'Development', start: 13, duration: 15, progress: 0,   depth: 0, parentId: null, collapsed: false, hidden: false, status: 'upcoming', dependencies: ['2'] },
-  { id: '4', type: 'milestone', name: 'Launch', start: 28, duration: 0,  progress: 0,   depth: 0, parentId: null, collapsed: false, hidden: false, status: 'upcoming', dependencies: ['3'] },
-], { view: 'week' })
-```
+  { id: '1', name: 'Research', start: 0, duration: 5, progress: 100 },
+  { id: '2', name: 'Design', start: 5, duration: 8, progress: 60, dependencies: ['1'] },
+  { id: '3', name: 'Development', start: 13, duration: 15, dependencies: ['2'] },
+  { id: '4', type: 'milestone', name: 'Launch', start: 28, dependencies: ['3'] },
+], { startDate: new Date(2027, 2, 1) })
 
-<!-- TODO: screenshot of the quick start result -->
-
-## Features
-
-| Free | Free Extensions | Organize (paid) |
-|---|---|---|
-| Glass-finished bars | Today marker | Dense / working / presentation density |
-| Day / week / month / quarter views | Tooltips | Vivid color theme |
-| Drag to move, resize, adjust progress | Dependency arrows | Sidebar, phase grouping, milestones |
-| Grayscale + dark themes | | Inline editing, duration & date columns |
-| Extension system | | |
-
-## Views & Density
-
-```js
-chart.setView('day')       // day | week | month | quarter
-chart.setDensity('dense')  // dense | working | presentation
-```
-
-<!-- TODO: screenshot — views.png: 4-up showing day/week/month/quarter -->
-<!-- TODO: screenshot — density.png: 3-up showing dense/working/presentation -->
-
-## Themes
-
-**Grayscale** (default) and **Dark** are free. **Vivid** is included with the Organize bundle.
-
-```js
-// Grayscale (default)
-import '@emboss-js/core/themes/grayscale.css'
-
-// Dark
-import '@emboss-js/core/themes/dark.css'
-chart.setTheme('dark')
-
-// Vivid (requires Organize license)
-import '@emboss-js/core/extensions/organize/vivid.css'
-chart.setTheme('vivid')
-```
-
-<!-- TODO: screenshot — dark-mode.png: same data in dark theme -->
-<!-- TODO: screenshot — vivid-theme.png: vivid with colored phases + sidebar -->
-
-## Extensions
-
-### Free
-
-Included in the main package — no license required.
-
-```js
-import { todayMarker, tooltips, dependencyArrows } from '@emboss-js/core/extensions/free'
-
-const chart = new Emboss('#gantt', rows, {
-  extensions: [todayMarker, tooltips, dependencyArrows],
+chart.on('onRowsUpdated', rows => {
+  // every row someone changed, in one call: the place to save
 })
 ```
 
-| Extension | Description |
-|---|---|
-| `todayMarker` | Vertical line on the current date |
-| `tooltips` | Hover tooltip with row details |
-| `dependencyArrows` | SVG arrows between dependent rows |
+Give the `#gantt` element a height. `start` counts days from `startDate`.
 
-<!-- TODO: screenshot — extensions.png: chart with today marker, tooltips, dependency arrows visible -->
+![Four rows: Research is done, Design is at 60 percent, Development and Launch come later](https://raw.githubusercontent.com/emboss-js/emboss/main/assets/screenshots/quick-start.webp)
 
-### Organize (paid)
+## Your own data, with real dates
 
-One bundle, one license key. Includes sidebar, phases, milestones, inline editing, duration & date columns, density modes, and the Vivid color theme.
+The starter adapter is one small file to copy into your app. You give it items with a start and an end date, and it tells you what to save.
 
-```js
-import { Emboss, setLicense } from '@emboss-js/core'
-import { sidebar, phases, milestones, inlineEdit } from '@emboss-js/core/extensions/organize'
-import { columns } from '@emboss-js/core/extensions/columns'
-
-setLicense('your-license-key')
-
-const chart = new Emboss('#gantt', rows, {
-  extensions: [sidebar, phases, milestones, inlineEdit, columns],
-})
+```bash
+cp node_modules/@emboss-js/core/examples/starter/starter-adapter.js src/
 ```
 
-<!-- TODO: update domain -->
-[View pricing &rarr;](https://emboss-js.dev/pricing)
+[The how-to](https://github.com/emboss-js/emboss/tree/main/examples/starter) shows how to use it and where to add your own fields.
 
-## Events
+## What you get for free
 
-```js
-chart.on('onDragEnd', (row, update) => {
-  console.log(`${row.name} moved to day ${update.start}`)
-  // return false to cancel the update
-})
+- **Drag** to move, stretch or change progress, with a mouse or a finger
+- **Day, week, month and quarter** views, or fit the whole project on screen
+- **Dependencies**: lines between tasks, which people can draw themselves
+- **Milestones**, today, tooltips, weekends and days off
+- **Light and dark**, with CSS variables for your own look
+- **Your language** for months, days and the few words the chart writes
+- **Read-only** charts, and an extension system for everything else
 
-chart.on('onClick', (row, event) => {
-  console.log(`Clicked ${row.name}`)
-})
-```
+![The same timeline in the dark theme](https://raw.githubusercontent.com/emboss-js/emboss/main/assets/screenshots/dark-mode.webp)
 
-See [`EmbossEvents`](src/core/types.ts) for the full list of events.
+## Organize, the paid extensions
 
-## API Reference
+![A plan with a list on the side, in the Calm look: only the work under way is in strong color](https://raw.githubusercontent.com/emboss-js/emboss/main/assets/screenshots/organize.webp)
 
-| Method | Signature | Description |
-|---|---|---|
-| `setView` | `(view: 'day' \| 'week' \| 'month' \| 'quarter') => void` | Change the time scale |
-| `setDensity` | `(density: 'dense' \| 'working' \| 'presentation') => void` | Change row spacing |
-| `setTheme` | `(theme: string) => void` | Switch CSS theme |
-| `toggleCollapse` | `(rowId: string) => void` | Expand/collapse a phase row |
-| `updateRow` | `(rowId: string, changes: Partial<Row>) => void` | Update row properties |
-| `addRow` | `(row: Row, afterId?: string) => void` | Insert a new row |
-| `removeRow` | `(rowId: string) => void` | Delete a row |
-| `use` | `(extension: EmbossExtension) => void` | Register an extension at runtime |
-| `remove` | `(name: string) => void` | Unregister an extension by name |
-| `on` | `(event: string, handler: Function) => void` | Subscribe to an event |
-| `emit` | `(event: string, ...args: any[]) => void \| false` | Emit an event |
-| `render` | `() => void` | Force a re-render |
-| `destroy` | `() => void` | Tear down the chart and clean up |
+A list next to the timeline, your brand color, soft lines, focus on one milestone, and pages for print and sharing. It is a separate package that works on top of this one. [See Organize](https://getemboss.io/pricing).
 
-Constructor:
+## Docs
 
-```js
-new Emboss(selector: string, rows: Row[], config?: EmbossConfig)
-```
+[Getting started](https://github.com/emboss-js/emboss/blob/main/docs/guide/getting-started.md) · [How it works](https://github.com/emboss-js/emboss/blob/main/docs/guide/how-it-works.md) · [Extensions](https://github.com/emboss-js/emboss/blob/main/docs/guide/extensions.md) · [Reference](https://github.com/emboss-js/emboss/blob/main/docs/guide/reference.md)
 
-See [`EmbossInstance`](src/core/types.ts) and [`EmbossConfig`](src/core/index.ts) for full type definitions.
+They also come with the package, in `docs/guide`.
 
 ## License
 
-Dual-licensed:
+Everything in this repository and in `@emboss-js/core` is [MIT](https://github.com/emboss-js/emboss/blob/main/LICENSE). Organize has its own, commercial license.
 
-- **MIT** — core library, free extensions, grayscale and dark themes. See [LICENSE](./LICENSE).
-- **Commercial** — Organize bundle (all paid extensions). See [LICENSE-COMMERCIAL.md](./LICENSE-COMMERCIAL.md).
-
-<!-- TODO: update domain -->
-[Purchase a license &rarr;](https://emboss-js.dev/pricing)
+The date math and dragging are ported from [Frappe Gantt](https://github.com/frappe/gantt) (MIT, © Frappe Technologies Pvt. Ltd.).

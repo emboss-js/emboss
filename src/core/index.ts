@@ -7,15 +7,15 @@
  */
 
 import type {
-  Row, EmbossState, EmbossExtension, EmbossInstance,
-  SidebarRenderer, BarRenderer, HeaderRenderer,
+  Row, RowInput, EmbossState, EmbossExtension, EmbossInstance,
+  SidebarRenderer, BarRenderer, HeaderRenderer, BarLook, LevelsConfig, BrandConfig, LinksConfig,
 } from './types'
-import { createState, calcScale, recalcHidden } from './state'
-import { renderBar, BAR_STYLES } from './renderers/bar'
+import { daysBetween, startOfDay } from './dates'
+import { createState, completeRows, calcScale, recalcHidden, rowHeight, fitDayWidth } from './state'
+import { renderBar, readFont, BAR_STYLES, ORGANIZE_CLASS } from './renderers/bar'
 import { renderHeader, HEADER_STYLES } from './renderers/header'
 import { renderGrid, GRID_STYLES } from './renderers/grid'
 import { initDrag, DRAG_STYLES } from './drag'
-import { setLicense, checkLicense } from '../license'
 
 export interface EmbossConfig {
   extensions?: EmbossExtension[]
@@ -23,9 +23,38 @@ export interface EmbossConfig {
   density?: EmbossState['density']
   view?: EmbossState['view']
   startDate?: Date
+  /** Show only: bars can be clicked but not dragged. */
+  readOnly?: boolean
+  /** For Organize, the paid extensions. The free part never reads it. */
   licenseKey?: string
   moveDependencies?: boolean
-  sidebar?: { columns?: string[] }
+  /** Lines between rows that depend on each other: only while pointing at a bar (default), or always. */
+  dependencyLines?: 'hover' | 'always'
+  /** The day "today" is for the person. Default: today where the browser is. */
+  today?: Date
+  /** Language of month and day names, for example "de" or "pt-BR". Default: English. */
+  locale?: string
+  /** Shade Saturdays and Sundays. */
+  markWeekends?: boolean
+  /** Days off to shade: ['2027-01-01'], or with names to show: { '2027-01-01': 'New Year' }. */
+  holidays?: string[] | Record<string, string>
+  /** The few words the chart writes itself. */
+  words?: { today?: string; list?: string }
+  /** px per day, instead of the width that comes with the view. */
+  dayWidth?: number
+  sidebar?: { columns?: string[]; title?: string }
+  /**
+   * Settings for the `milestones` extension (Organize). A diamond is empty until it is reached,
+   * then solid. With showProgress it fills up with the work toward it.
+   */
+  milestones?: { showProgress?: boolean }
+  /** Settings for the `brand` extension (Organize): your color and a look. */
+  brand?: BrandConfig
+  links?: LinksConfig
+  /** Which rows the `focus` extension (Organize) reacts to. Default: ['milestone']. */
+  focus?: { types?: string[] }
+  /** Settings for the `levels` extension (Organize). */
+  levels?: LevelsConfig
 }
 
 const CORE_STYLES = `
@@ -35,7 +64,7 @@ const CORE_STYLES = `
   height: 100%;
   background: var(--emboss-bg);
   color: var(--emboss-ink);
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  font-family: var(--emboss-font, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif);
   font-size: var(--emboss-label-size);
   line-height: 1.4;
   -webkit-font-smoothing: antialiased;
@@ -53,6 +82,12 @@ const CORE_STYLES = `
   left: 0;
   z-index: 1;
 }
+@media (prefers-reduced-motion: reduce) {
+  .emboss *, .emboss *::before, .emboss *::after, .emboss-tip {
+    animation: none !important;
+    transition: none !important;
+  }
+}
 `
 
 export class Emboss implements EmbossInstance {
@@ -67,6 +102,8 @@ export class Emboss implements EmbossInstance {
   private sidebarRenderers: Record<string, SidebarRenderer> = {}
   private barRenderers: Record<string, BarRenderer> = {}
   private headerRenderer: HeaderRenderer | null = null
+  private look: BarLook | null = null
+  private mentioned = false
 
   // DOM skeleton — created once, re-used on subsequent renders
   private headerEl: HTMLElement | null = null
@@ -75,30 +112,33 @@ export class Emboss implements EmbossInstance {
   private barsEl: HTMLElement | null = null
   private spacerEl: HTMLElement | null = null
   private dragCleanup: (() => void) | null = null
+  // This chart's own <style> tags, so destroying one chart leaves others alone
+  private styleEls: HTMLStyleElement[] = []
 
-  constructor(selector: string, rows: Row[], config: EmbossConfig = {}) {
-    const el = document.querySelector(selector)
-    if (!el) throw new Error(`Emboss: no element found for "${selector}"`)
+  constructor(target: string | HTMLElement, rows: RowInput[], config: EmbossConfig = {}) {
+    const el = typeof target === 'string' ? document.querySelector(target) : target
+    if (!el) throw new Error(`Emboss: no element found for "${target}"`)
     this.container = el as HTMLElement
     this.options = config
 
     // Project start: config.startDate or today
     const startDate = config.startDate ? new Date(config.startDate) : new Date()
     startDate.setHours(0, 0, 0, 0)
-    this.state = createState(rows, startDate)
-
-    // License key — set before gated features
-    if (config.licenseKey) setLicense(config.licenseKey)
+    this.state = createState(completeRows(rows), startDate)
 
     if (config.view) this.state.view = config.view
-    if (config.density && (config.density === 'working' || checkLicense('organize'))) {
-      this.state.density = config.density
-    }
     if (config.theme) this.state.theme = config.theme
     if (config.moveDependencies) this.state.moveDependencies = true
+    if (config.dependencyLines) this.state.dependencyLines = config.dependencyLines
+
+    if (config.dayWidth) this.state.dayWidth = config.dayWidth
+    if (config.locale) this.state.locale = config.locale
+    if (config.markWeekends) this.state.settings.markWeekends = true
+    const off = config.holidays
+    if (off) this.state.settings.holidays = Array.isArray(off) ? Object.fromEntries(off.map(day => [day, ''])) : off
 
     // Recalculate scale with final view/density
-    this.state.scale = calcScale(this.state.view, this.state.density, rows, startDate)
+    this.rescale()
 
     // Inject core styles
     this.injectStyles('core', CORE_STYLES + BAR_STYLES + HEADER_STYLES + GRID_STYLES + DRAG_STYLES)
@@ -106,6 +146,12 @@ export class Emboss implements EmbossInstance {
     // Register extensions in order — later overrides earlier
     if (config.extensions) {
       for (const ext of config.extensions) this.use(ext)
+    }
+
+    // After the extensions: dense and presentation come with Organize
+    if (config.density && this.allowsDensity(config.density)) {
+      this.state.density = config.density
+      this.rescale()
     }
 
     this.render()
@@ -116,13 +162,12 @@ export class Emboss implements EmbossInstance {
     style.textContent = css
     style.dataset.emboss = name
     document.head.appendChild(style)
+    this.styleEls.push(style)
   }
 
   use(ext: EmbossExtension): void {
-    // Gate paid extensions — skip entirely if license check fails
-    if (ext.type === 'paid' && ext.bundle && !checkLicense(ext.bundle)) {
-      return
-    }
+    // An extension may refuse, for example without a license key. The chart goes on without it.
+    if (ext.check && !ext.check(this.options.licenseKey)) return
 
     this.extensions.push(ext)
 
@@ -130,6 +175,7 @@ export class Emboss implements EmbossInstance {
     if (ext.sidebarRenderer) Object.assign(this.sidebarRenderers, ext.sidebarRenderer)
     if (ext.barRenderer) Object.assign(this.barRenderers, ext.barRenderer)
     if (ext.headerRenderer) this.headerRenderer = ext.headerRenderer
+    if (ext.look) this.look = ext.look
 
     // Inject styles
     if (ext.styles) {
@@ -137,6 +183,7 @@ export class Emboss implements EmbossInstance {
       style.textContent = ext.styles
       style.dataset.embossExt = ext.name
       document.head.appendChild(style)
+      this.styleEls.push(style)
     }
 
     // Init
@@ -150,17 +197,18 @@ export class Emboss implements EmbossInstance {
     this.extensions.splice(idx, 1)
 
     // Remove injected styles
-    const styleEl = document.head.querySelector(`[data-emboss-ext="${name}"]`)
-    if (styleEl) styleEl.remove()
+    this.styleEls.find(el => el.dataset.embossExt === name && el.isConnected)?.remove()
 
     // Rebuild renderer maps from remaining extensions
     this.sidebarRenderers = {}
     this.barRenderers = {}
     this.headerRenderer = null
+    this.look = null
     for (const ext of this.extensions) {
       if (ext.sidebarRenderer) Object.assign(this.sidebarRenderers, ext.sidebarRenderer)
       if (ext.barRenderer) Object.assign(this.barRenderers, ext.barRenderer)
       if (ext.headerRenderer) this.headerRenderer = ext.headerRenderer
+      if (ext.look) this.look = ext.look
     }
 
     this.render()
@@ -170,15 +218,15 @@ export class Emboss implements EmbossInstance {
 
   setView(view: EmbossState['view']): void {
     this.state.view = view
-    this.state.scale = calcScale(view, this.state.density, this.state.rows, this.state.scale.startDate)
+    this.rescale()
     this.emit('onViewChange', view)
     this.render()
   }
 
   setDensity(density: EmbossState['density']): void {
-    if (density !== 'working' && !checkLicense('organize')) return
+    if (!this.allowsDensity(density)) return
     this.state.density = density
-    this.state.scale = calcScale(this.state.view, density, this.state.rows, this.state.scale.startDate)
+    this.rescale()
     this.emit('onDensityChange', density)
     this.render()
   }
@@ -192,31 +240,95 @@ export class Emboss implements EmbossInstance {
     this.render()
   }
 
+  /** Lines between rows that depend on each other: always, or only for the bar under the pointer. */
+  setDependencyLines(when: EmbossState['dependencyLines']): void {
+    this.state.dependencyLines = when
+    this.render()
+  }
+
+  /** Set how wide a day is, for example to fit a whole project on screen. null goes back to the view's own width. */
+  setDayWidth(px: number | null): void {
+    this.state.dayWidth = px ?? undefined
+    this.rescale()
+    this.render()
+  }
+
+  /** Make everything fit next to the list, with days at least `minDayWidth` px wide. Call it again when the size changes. */
+  fit(minDayWidth = 4): void {
+    if (!this.bodyEl?.clientWidth) return
+    this.setDayWidth(Math.max(minDayWidth, fitDayWidth(this.bodyEl.clientWidth, this.state.view, this.state.rows)))
+  }
+
   toggleCollapse(rowId: string): void {
-    this.state.collapsed[rowId] = !this.state.collapsed[rowId]
+    this.setCollapsed([rowId], !this.state.collapsed[rowId])
+  }
+
+  /** Open or close several rows and draw once. */
+  setCollapsed(rowIds: string[], collapsed: boolean): void {
+    const changed = rowIds.filter(id => !!this.state.collapsed[id] !== collapsed)
+    for (const id of changed) this.state.collapsed[id] = collapsed
     recalcHidden(this.state)
-    const row = this.state.rows.find(r => r.id === rowId)
-    if (row) this.emit('onCollapse', row, this.state.collapsed[rowId])
+    for (const id of changed) {
+      const row = this.state.rows.find(r => r.id === id)
+      if (row) this.emit('onCollapse', row, collapsed)
+    }
     this.render()
   }
 
   updateRow(rowId: string, changes: Partial<Row>): void {
-    const row = this.state.rows.find(r => r.id === rowId)
-    if (!row) return
-    // Let extensions reject the update
-    const rejected = this.emit('onRowUpdate', row, changes)
-    if (rejected === false) return
-    // Auto-derive status when progress changes
-    if (changes.progress !== undefined && !changes.status) {
-      if (changes.progress >= 100) changes.status = 'done'
-      else if (changes.progress > 0 && row.status !== 'active') changes.status = 'active'
+    this.updateRows([{ id: rowId, changes }])
+  }
+
+  /** Change several rows and draw once. Ends with one onRowsUpdated for all of them. */
+  updateRows(updates: { id: string; changes: Partial<Row> }[]): void {
+    const updated: Row[] = []
+    for (const { id, changes } of updates) {
+      const row = this.state.rows.find(r => r.id === id)
+      if (!row) continue
+      // Let extensions reject the update
+      if (this.emit('onRowUpdate', row, changes) === false) continue
+      // Auto-derive status when progress changes
+      if (changes.progress !== undefined && !changes.status) {
+        if (changes.progress >= 100) changes.status = 'done'
+        else if (changes.progress > 0 && row.status !== 'active') changes.status = 'active'
+      }
+      Object.assign(row, changes)
+      updated.push(row)
     }
-    Object.assign(row, changes)
-    this.state.scale = calcScale(this.state.view, this.state.density, this.state.rows, this.state.scale.startDate)
+    if (!updated.length) return
+    this.rescale()
+    this.render()
+    this.emit('onRowsUpdated', updated)
+  }
+
+  /** Replace all rows, for example after the app loaded fresh data. What was collapsed stays collapsed. */
+  setRows(input: RowInput[], startDate?: Date): void {
+    const rows = completeRows(input)
+    if (startDate) {
+      this.state.scale.startDate = new Date(startDate)
+      this.state.scale.startDate.setHours(0, 0, 0, 0)
+    }
+    this.state.rows = rows
+    this.emit('onRowsSet', rows)
+    recalcHidden(this.state)
+    this.rescale()
     this.render()
   }
 
-  addRow(row: Row, afterId?: string): void {
+  /** Scroll the timeline so this day is in view, a third of the way in. */
+  scrollToDate(date: Date): void {
+    if (!this.bodyEl) return
+    const { startDate, dayWidth } = this.state.scale
+    this.bodyEl.scrollLeft = daysBetween(startDate, startOfDay(date)) * dayWidth - this.bodyEl.clientWidth / 3
+  }
+
+  private rescale(): void {
+    const { view, density, rows, scale, dayWidth } = this.state
+    this.state.scale = calcScale(view, density, rows, scale.startDate, dayWidth)
+  }
+
+  addRow(input: RowInput, afterId?: string): void {
+    const [row] = completeRows([input])
     if (afterId) {
       const idx = this.state.rows.findIndex(r => r.id === afterId)
       if (idx >= 0) this.state.rows.splice(idx + 1, 0, row)
@@ -225,7 +337,7 @@ export class Emboss implements EmbossInstance {
       this.state.rows.push(row)
     }
     recalcHidden(this.state)
-    this.state.scale = calcScale(this.state.view, this.state.density, this.state.rows, this.state.scale.startDate)
+    this.rescale()
     this.render()
   }
 
@@ -235,8 +347,64 @@ export class Emboss implements EmbossInstance {
       if (row.children) row.children = row.children.filter(id => id !== rowId)
     }
     recalcHidden(this.state)
-    this.state.scale = calcScale(this.state.view, this.state.density, this.state.rows, this.state.scale.startDate)
+    this.rescale()
     this.render()
+  }
+
+  /**
+   * Put a row, with everything under it, in another place in the list: under
+   * `parentId` (null for the top), before `beforeId` or else at the end.
+   * With `type` it also becomes another kind of row, for example a to-do that turns into a subtask.
+   * Returns false when that is not possible or a listener refused.
+   */
+  moveRow(rowId: string, parentId: string | null, beforeId: string | null = null, type?: string): boolean {
+    const { rows } = this.state
+    const row = rows.find(r => r.id === rowId)
+    const parent = parentId === null ? null : rows.find(r => r.id === parentId)
+    if (!row || parent === undefined || rowId === beforeId) return false
+
+    // A row and everything under it, however deep
+    const under = (id: string) => {
+      const ids = new Set([id])
+      for (let size = 0; size !== ids.size;) {
+        size = ids.size
+        for (const r of rows) if (r.parentId && ids.has(r.parentId)) ids.add(r.id)
+      }
+      return ids
+    }
+    const moving = under(rowId)
+    if (parentId && moving.has(parentId)) return false
+
+    const oldParent = rows.find(r => r.id === row.parentId) ?? null
+    if (parent !== oldParent && this.emit('onRowReparent', row, oldParent, parent, type ?? row.type) === false) return false
+
+    const group = rows.filter(r => moving.has(r.id))
+    const rest = rows.filter(r => !moving.has(r.id))
+    let at = beforeId ? rest.findIndex(r => r.id === beforeId) : -1
+    if (at < 0 && parent) {
+      const family = under(parent.id)
+      at = rest.reduce((last, r, i) => (family.has(r.id) ? i : last), 0) + 1
+    }
+    if (at < 0) at = rest.length
+    rest.splice(at, 0, ...group)
+
+    const deeper = (parent ? parent.depth + 1 : 0) - row.depth
+    for (const r of group) r.depth += deeper
+    row.parentId = parentId
+    if (type) row.type = type
+    if (oldParent?.children) oldParent.children = oldParent.children.filter(id => id !== rowId)
+    if (parent) parent.children = rest.filter(r => r.parentId === parent.id).map(r => r.id)
+
+    this.state.rows = rest
+    recalcHidden(this.state)
+    this.render()
+    this.emit('onRowReorder', rowId, at)
+    return true
+  }
+
+  /** The renderer that draws this row type in the list; a later extension wins. */
+  sidebarRendererFor(type: string): SidebarRenderer | undefined {
+    return this.sidebarRenderers[type] ?? this.sidebarRenderers['*']
   }
 
   // ─── Event system ──────────────────────────────────────────────────────────
@@ -274,11 +442,10 @@ export class Emboss implements EmbossInstance {
     if (!this.headerEl) this.createSkeleton()
 
     // 4. Filter visible rows
-    const visibleRows = rows.filter(r => !r.hidden)
+    const visibleRows = this.state.visibleRows = rows.filter(r => !r.hidden)
     const { scale } = this.state
     const isPres = this.state.density === 'presentation'
-    const phaseRowHeight = isPres ? 32 : scale.rowHeight
-    const rowHeightFor = (r: Row) => r.type === 'phase' ? phaseRowHeight : scale.rowHeight
+    const rowHeightFor = (r: Row) => rowHeight(r, this.state)
     const totalWidth = scale.totalDays * scale.dayWidth
     const totalHeight = visibleRows.reduce((sum, r) => sum + rowHeightFor(r), 0)
 
@@ -290,6 +457,9 @@ export class Emboss implements EmbossInstance {
       this.container.classList.remove('emboss-grayscale', 'emboss-dark')
       this.container.classList.add(`emboss-${this.state.theme}`)
     }
+
+    this.container.classList.toggle('emboss-readonly', !!this.options.readOnly)
+    this.container.classList.toggle(ORGANIZE_CLASS, this.hasOrganize(rows))
 
     // 6. Render header
     const headerContent = this.headerRenderer
@@ -307,22 +477,28 @@ export class Emboss implements EmbossInstance {
     this.gridEl!.appendChild(gridContent)
 
     // 8. Render bars using DocumentFragment for batched DOM writes
+    readFont(this.container)
     const fragment = document.createDocumentFragment()
     let yOffset = 0
     visibleRows.forEach((row) => {
       // Check for extension bar renderer override
-      const extRenderer = this.barRenderers[row.type]
+      const extRenderer = this.barRenderers[row.type] ?? this.barRenderers['*']
       const barEl = extRenderer
         ? extRenderer(row, scale, this.state, this.container)
-        : renderBar(row, scale, this.state, this.container)
+        : renderBar(row, scale, this.state, this.container, this.look)
 
       // Position vertically using accumulated offset
       const rh = rowHeightFor(row)
-      if (row.type === 'phase') {
+      if (row.height) {
+        // A row that sets its own height also sizes its own bar
+        const barH = parseFloat((barEl as HTMLElement).style.height) || scale.barHeight
+        ;(barEl as HTMLElement).style.top = `${yOffset + Math.round((rh - barH) / 2)}px`
+      } else if (barEl.classList.contains('emboss-bar-phase')) {
         const phaseH = isPres ? 7 : 5
         ;(barEl as HTMLElement).style.top = `${yOffset + Math.round((rh - phaseH) / 2)}px`
       } else {
-        const innerTop = Math.round((rh - scale.barHeight) / 2)
+        const barH = parseFloat((barEl as HTMLElement).style.height) || scale.barHeight
+        const innerTop = Math.round((rh - barH) / 2)
         ;(barEl as HTMLElement).style.top = `${yOffset + innerTop}px`
       }
       yOffset += rh
@@ -344,6 +520,31 @@ export class Emboss implements EmbossInstance {
 
     // 10. Emit afterRender for extensions
     this.emit('afterRender', this.container, scale, this.state)
+  }
+
+  /**
+   * Is the Organize look (vivid colors, phase bars) here? An Organize extension
+   * brings it. A chart that asks for the look without one gets a console line; a
+   * purely free chart never logs anything.
+   */
+  private hasOrganize(rows: Row[]): boolean {
+    const usesIt = this.container.classList.contains('emboss-vivid')
+      || rows.some(r => r.type === 'phase' || r.type === 'subtask')
+    if (usesIt && !this.look) this.mentionOrganize('Phases, subtasks and vivid colors')
+    return !!this.look
+  }
+
+  private allowsDensity(density: EmbossState['density']): boolean {
+    if (density === 'working' || this.look) return true
+    this.mentionOrganize('Dense and presentation rows')
+    return false
+  }
+
+  /** One line per chart, and the chart goes on. */
+  private mentionOrganize(what: string): void {
+    if (this.mentioned) return
+    this.mentioned = true
+    console.info(`[Emboss] ${what} are part of Organize, the paid extensions: https://getemboss.io/pricing. The chart works without them.`)
   }
 
   private createSkeleton(): void {
@@ -382,8 +583,9 @@ export class Emboss implements EmbossInstance {
     // Init drag handling
     this.dragCleanup = initDrag(this.barsEl, {
       emit: (event: string, ...args: any[]) => this.emit(event, ...args),
-      updateRow: (id: string, changes: Partial<Row>) => this.updateRow(id, changes),
+      updateRows: updates => this.updateRows(updates),
       getState: () => this.state,
+      isReadOnly: () => !!this.options.readOnly,
     })
 
     // Hover delegation
@@ -410,6 +612,7 @@ export class Emboss implements EmbossInstance {
 
     // Click delegation
     this.barsEl.addEventListener('click', (e: MouseEvent) => {
+      if ((e.target as HTMLElement).closest('button')) return // has its own meaning
       const barEl = (e.target as HTMLElement).closest('.emboss-bar[data-id]') as HTMLElement | null
       if (barEl) {
         const rowId = barEl.dataset.id!
@@ -423,12 +626,14 @@ export class Emboss implements EmbossInstance {
   }
 
   destroy(): void {
+    this.emit('onDestroy')
     // Clean up drag
     if (this.dragCleanup) this.dragCleanup()
     // Remove injected styles
-    document.querySelectorAll('[data-emboss],[data-emboss-ext]').forEach(el => el.remove())
+    this.styleEls.forEach(el => el.remove())
+    this.styleEls = []
     this.container.innerHTML = ''
-    this.container.classList.remove('emboss')
+    this.container.classList.remove('emboss', 'emboss-readonly', ORGANIZE_CLASS)
     this.headerEl = null
     this.bodyEl = null
     this.gridEl = null

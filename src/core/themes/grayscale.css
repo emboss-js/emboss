@@ -11,8 +11,8 @@
 
   --emboss-ink: #1a1d23;
   --emboss-ink-2: #374151;
-  --emboss-ink-3: #6b7280;
-  --emboss-ink-4: #9ca3af;
+  --emboss-ink-3: #69707e;
+  --emboss-ink-4: #858c99;
   --emboss-ink-5: #d1d5db;
 
   --emboss-track: #e8ecf1;
@@ -23,7 +23,7 @@
   --emboss-fill-upcoming: linear-gradient(90deg, #9ca3af, #a3a3a3);
 
   --emboss-opacity-done: 0.45;
-  --emboss-opacity-upcoming: 0.5;
+  --emboss-opacity-upcoming: 0.2;
 
   --emboss-today: #ef4444;
 
@@ -34,4 +34,70 @@
   --emboss-sidebar-w: 280px;
   --emboss-label-size: 11.5px;
   --emboss-grid-opacity: 0.06;
+}
+
+/*
+ * The free chart: embossed paper. Finished work is pressed into the page, work under way is raised,
+ * and what has not started is an outline. Set --emboss-bg alone for another paper: the rest follows.
+ * :where, so any color you set yourself on the chart wins.
+ */
+:where(.emboss:not(.emboss-organize)) {
+  --emboss-bg: #fff;
+  --emboss-surface: var(--emboss-bg);
+  --emboss-surface-2: var(--emboss-bg);
+  --emboss-border: color-mix(in srgb, var(--emboss-ink) 10%, var(--emboss-bg));
+
+  --emboss-ink: #1e1c19;
+  --emboss-ink-2: #2e2b26;
+  --emboss-ink-3: #70675e;
+  --emboss-ink-4: #857b70;
+  --emboss-ink-5: #cdc6bb;
+
+  --emboss-track: color-mix(in srgb, #9a7440 17%, var(--emboss-bg));
+  --emboss-light: #fff;
+  --emboss-shade: rgba(30, 28, 25, 0.2);
+
+  --emboss-fill-active: linear-gradient(#574f45, #574f45);
+  --emboss-fill-done: none;
+  --emboss-fill-upcoming: none;
+  --emboss-opacity-done: 1;
+}
+
+.emboss:not(.emboss-organize) .emboss-bar > .emboss-bar-fill { opacity: 1; }
+.emboss:not(.emboss-organize) .emboss-bar > .emboss-bar-fill::before,
+.emboss:not(.emboss-organize) .emboss-bar > .emboss-bar-fill::after { display: none; }
+.emboss:not(.emboss-organize) .emboss-bar[data-status="done"] > .emboss-bar-track {
+  opacity: 1;
+  box-shadow: inset 0 1px 3px var(--emboss-shade), inset 0 0 0 1px color-mix(in srgb, var(--emboss-ink-3) 28%, transparent), 0 1px 0 var(--emboss-light);
+}
+.emboss:not(.emboss-organize) .emboss-bar[data-status="active"] > .emboss-bar-track {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--emboss-ink-3) 45%, transparent), inset 0 2px 0 var(--emboss-light), 0 1px 2px var(--emboss-shade), 0 3px 7px color-mix(in srgb, var(--emboss-shade) 60%, transparent);
+}
+
+/* Progress is a line along the bottom of the bar */
+.emboss:not(.emboss-organize) .emboss-bar[data-status="active"] > .emboss-bar-fill {
+  background-size: 100% 3px;
+  background-position: bottom;
+  background-repeat: no-repeat;
+}
+.emboss:not(.emboss-organize) .emboss-bar-label-on-fill { display: none; }
+.emboss:not(.emboss-organize) .emboss-bar-handle { background: var(--emboss-ink-3); }
+/* Its dot sits on the end of the line. With a mouse it waits until someone points at the bar */
+.emboss:not(.emboss-organize) .emboss-bar > .emboss-bar-marker {
+  top: auto;
+  bottom: -4px;
+  width: 11px;
+  height: 11px;
+  opacity: 1;
+  transform: none;
+  background: var(--emboss-ink-3);
+  box-shadow: 0 0 0 2px var(--emboss-bg);
+}
+.emboss:not(.emboss-organize) .emboss-bar > .emboss-bar-marker::before { display: none; }
+.emboss-readonly:not(.emboss-organize) .emboss-bar > .emboss-bar-marker { display: none; }
+@media (hover: hover) {
+  .emboss:not(.emboss-organize) .emboss-bar:not(:hover) > .emboss-bar-marker { opacity: 0; }
+}
+@media (prefers-contrast: more) {
+  .emboss:not(.emboss-organize) .emboss-bar[data-status] > .emboss-bar-track { outline: 1px solid var(--emboss-ink-3); outline-offset: -1px; }
 }

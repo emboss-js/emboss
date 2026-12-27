@@ -3,19 +3,75 @@
  * CONTRACT: Section 3.2 (BarRenderer), Section 9.1 (glass bar), 9.2 (labels), 9.5 (drag handles)
  *
  * Renders the glass track/fill/marker bar for type 'task' and 'subtask'.
- * Renders thin phase bar for type 'phase'.
- * Milestone rendering is in extensions/paid/organize/milestones.ts.
+ * Colors and the thin phase bar come from Organize, as a BarLook. Without it: plain gray bars.
+ * A milestone without a duration is a plain diamond. Organize's milestones extension draws
+ * the finished one: glass, a fill that shows progress, and colors.
  */
 
-import type { Row, Scale, EmbossState } from '../types'
+import type { Row, Scale, EmbossState, BarLook } from '../types'
 
-export function renderBar(row: Row, scale: Scale, state: EmbossState, container?: HTMLElement): HTMLElement {
-  if (row.type === 'phase') return renderPhaseBar(row, scale, state, container)
-  return renderTaskBar(row, scale, state, container)
+/** Core sets this class on the container when an Organize extension is in use, which takes a valid key. */
+export const ORGANIZE_CLASS = 'emboss-organize'
+
+/** Vivid colors are part of Organize: the class alone is not enough. */
+export function isVividOn(container?: HTMLElement): boolean {
+  return !!container && container.classList.contains('emboss-vivid') && container.classList.contains(ORGANIZE_CLASS)
 }
 
-function renderTaskBar(row: Row, scale: Scale, state: EmbossState, container?: HTMLElement): HTMLElement {
-  const isVivid = container?.classList.contains('emboss-vivid') ?? false
+export function renderBar(row: Row, scale: Scale, state: EmbossState, container?: HTMLElement, look?: BarLook | null): HTMLElement {
+  if (row.type === 'phase' && look) return look.phaseBar(row, scale, state, isVividOn(container))
+  if (row.type === 'milestone' && !row.duration) return renderDiamond(row, scale)
+  return renderTaskBar(row, scale, state, container, look)
+}
+
+function renderDiamond(row: Row, scale: Scale): HTMLElement {
+  const size = scale.barHeight
+  const bar = document.createElement('div')
+  bar.className = 'emboss-bar emboss-bar-point'
+  bar.dataset.id = row.id
+  bar.dataset.status = row.status
+  bar.dataset.type = row.type
+  // Centered on its day with a margin, so dragging can set `left` like on any other bar
+  bar.style.cssText = `left:${row.start * scale.dayWidth}px;margin-left:${-size / 2}px;width:${size}px;height:${size}px;`
+
+  const diamond = document.createElement('div')
+  diamond.className = 'emboss-bar-diamond'
+  bar.appendChild(diamond)
+
+  const label = document.createElement('div')
+  label.className = 'emboss-bar-label emboss-bar-label-outside'
+  label.style.cssText = `font-size:${scale.labelSize}px;height:${size}px;line-height:${size}px;`
+  label.textContent = row.name
+  bar.appendChild(label)
+  return bar
+}
+
+// Measured once per text and size: charts draw the same names over and over
+const widths = new Map<string, number>()
+let pen: CanvasRenderingContext2D | null | undefined
+let family = 'sans-serif'
+
+/** Once before the bars are drawn: asking the browser per bar would be slow. */
+export function readFont(container: HTMLElement): void {
+  family = getComputedStyle(container).fontFamily || 'sans-serif'
+}
+
+function textWidth(text: string, size: number): number {
+  const font = `600 ${size}px ${family}`
+  const key = font + text
+  let width = widths.get(key)
+  if (width === undefined) {
+    if (pen === undefined) pen = document.createElement('canvas').getContext?.('2d') ?? null
+    if (pen) pen.font = font
+    width = pen ? pen.measureText(text).width : text.length * size * 0.56
+    if (widths.size > 5000) widths.clear()
+    widths.set(key, width)
+  }
+  return width
+}
+
+function renderTaskBar(row: Row, scale: Scale, state: EmbossState, container?: HTMLElement, look?: BarLook | null): HTMLElement {
+  const isVivid = isVividOn(container)
   const isDense = state.density === 'dense'
   const isPres = state.density === 'presentation'
   const left = row.start * scale.dayWidth
@@ -32,8 +88,7 @@ function renderTaskBar(row: Row, scale: Scale, state: EmbossState, container?: H
   bar.dataset.id = row.id
   bar.dataset.status = row.status
   bar.dataset.type = row.type
-  const doneOpacity = row.status === 'done' ? 'opacity:var(--emboss-opacity-done,0.45);' : ''
-  bar.style.cssText = `left:${left}px;width:${width}px;top:${barTop}px;height:${scale.barHeight}px;border-radius:${r}px;${doneOpacity}`
+  bar.style.cssText = `left:${left}px;width:${width}px;top:${barTop}px;height:${scale.barHeight}px;border-radius:${r}px;`
 
   // Track — pill-shaped container behind fill
   const track = document.createElement('div')
@@ -57,11 +112,15 @@ function renderTaskBar(row: Row, scale: Scale, state: EmbossState, container?: H
   fill.style.cssText = `width:${fillWidth}px;border-radius:${fillRadius};`
 
   // Phase-colored fill gradients in vivid mode
-  const pc = isVivid ? resolveBarPhaseColor(row, state) : null
+  const pc = isVivid && look ? look.colors(row, state) : null
   if (pc) {
-    fill.style.backgroundImage = phaseGradient(pc.color, row.status)
+    bar.style.setProperty('--emboss-c1', pc[0])
+    fill.style.backgroundImage = `linear-gradient(90deg, ${pc[0]}, ${pc[1]})`
     if (row.type === 'subtask') fill.style.opacity = '0.7'
   }
+
+  // The gradient spans the whole bar and stays put; progress uncovers it
+  if (isVivid && fillWidth > 0) fill.style.backgroundSize = `${(width / fillWidth) * 100}% 100%`
 
   bar.appendChild(fill)
 
@@ -77,6 +136,10 @@ function renderTaskBar(row: Row, scale: Scale, state: EmbossState, container?: H
   const label = document.createElement('div')
   label.className = 'emboss-bar-label'
   label.style.cssText = `font-size:${scale.labelSize}px;height:${scale.barHeight}px;line-height:${scale.barHeight}px;`
+
+  // A name goes inside only when all of it can be read there; otherwise next to the bar
+  const fits = (text: string) =>
+    scale.barHeight >= scale.labelSize + 3 && textWidth(text, scale.labelSize) + 22 <= width
 
   if (isDense) {
     const hasSidebar = container?.classList.contains('emboss-has-sidebar') ?? false
@@ -106,34 +169,56 @@ function renderTaskBar(row: Row, scale: Scale, state: EmbossState, container?: H
       })
     }
   } else if (isPres) {
-    // Presentation: prefer inside (threshold 50px), bolder, · separator
+    // Presentation: bolder, · separator
     const progressText = progress > 0 && progress < 100 ? ` \u00b7 ${progress}%` : ''
     label.textContent = row.name + progressText
-    if (width > 50) {
+    if (fits(label.textContent)) {
       label.classList.add('emboss-bar-label-inside')
       label.style.fontWeight = '600'
-      if (isUpcoming0) label.classList.add('emboss-bar-label-upcoming')
     } else {
       label.classList.add('emboss-bar-label-outside')
     }
   } else {
     const progressText = progress > 0 && progress < 100 ? ` ${progress}%` : ''
     label.textContent = row.name + progressText
-    if (width <= 70) {
-      label.classList.add('emboss-bar-label-outside')
-    } else {
-      label.classList.add('emboss-bar-label-inside')
-      if (isUpcoming0) label.classList.add('emboss-bar-label-upcoming')
-    }
+    label.classList.add(fits(label.textContent) ? 'emboss-bar-label-inside' : 'emboss-bar-label-outside')
+  }
+  // On a thin bar the name is taller than the bar
+  if (label.classList.contains('emboss-bar-label-outside') && scale.barHeight < scale.labelSize + 6) {
+    const h = Math.ceil(scale.labelSize * 1.5)
+    label.style.height = label.style.lineHeight = `${h}px`
+    label.style.top = `${(scale.barHeight - h) / 2}px`
   }
   bar.appendChild(label)
+
+  // The dot would sit on the letters: it waits until someone points at the bar
+  if (label.classList.contains('emboss-bar-label-inside')
+    && fillWidth - 6 < 12 + textWidth(label.textContent ?? '', scale.labelSize)) {
+    bar.querySelector('.emboss-bar-marker')?.classList.add('emboss-bar-marker-quiet')
+  }
+
+  // Dark text on the unfinished part, light text on the finished part: the name
+  // lies under the fill, and a copy inside the fill is cut off where the fill ends.
+  if (label.classList.contains('emboss-bar-label-inside') && row.status === 'active' && fillWidth > 0) {
+    label.classList.add('emboss-bar-label-under')
+    const copy = label.cloneNode(true) as HTMLElement
+    copy.className = 'emboss-bar-label emboss-bar-label-on-fill'
+    copy.setAttribute('aria-hidden', 'true')
+    copy.style.width = `${width - 20}px`
+    if (pc) {
+      const text = copy.style.color = look!.textOn(...pc)
+      // White on a gradient that ends light gets a dark edge around the letters
+      copy.style.textShadow = text === '#ffffff' && pc[0] !== pc[1] ? '0 0 3px rgba(0,0,0,.9), 0 0 1px rgba(0,0,0,.9)' : 'none'
+    }
+    fill.appendChild(copy)
+  }
 
   // Minibar progress indicator (dense only, partial progress, skip at quarterly scale)
   if (isDense && progress > 0 && progress < 100 && scale.dayWidth >= 8) {
     const minibar = document.createElement('div')
     minibar.className = 'emboss-minibar'
     minibar.style.width = `${width * progress / 100}px`
-    if (pc) minibar.style.background = pc.color
+    if (pc) minibar.style.background = pc[0]
     bar.appendChild(minibar)
   }
 
@@ -151,101 +236,6 @@ function renderTaskBar(row: Row, scale: Scale, state: EmbossState, container?: H
   return bar
 }
 
-const VIVID_PALETTE = ['#3b82f6', '#8b5cf6', '#ec4899', '#f59e0b', '#10b981', '#ef4444', '#06b6d4', '#f97316']
-
-function hexToHSL(hex: string): { h: number; s: number; l: number } {
-  const num = parseInt(hex.replace('#', ''), 16)
-  const r = (num >> 16) / 255
-  const g = ((num >> 8) & 0xff) / 255
-  const b = (num & 0xff) / 255
-  const max = Math.max(r, g, b), min = Math.min(r, g, b)
-  const l = (max + min) / 2
-  if (max === min) return { h: 0, s: 0, l: l * 100 }
-  const d = max - min
-  const s = l > 0.5 ? d / (2 - max - min) : d / (max + min)
-  let h = 0
-  if (max === r) h = ((g - b) / d + (g < b ? 6 : 0)) / 6
-  else if (max === g) h = ((b - r) / d + 2) / 6
-  else h = ((r - g) / d + 4) / 6
-  return { h: h * 360, s: s * 100, l: l * 100 }
-}
-
-function hslToHex(h: number, s: number, l: number): string {
-  s /= 100; l /= 100
-  const a = s * Math.min(l, 1 - l)
-  const f = (n: number) => {
-    const k = (n + h / 30) % 12
-    const color = l - a * Math.max(Math.min(k - 3, 9 - k, 1), -1)
-    return Math.round(255 * color).toString(16).padStart(2, '0')
-  }
-  return `#${f(0)}${f(8)}${f(4)}`
-}
-
-function phaseGradient(hexColor: string, status: string): string {
-  const hsl = hexToHSL(hexColor)
-  const endHue = (hsl.h + 50) % 360
-  if (status === 'done') {
-    const doneStart = hslToHex(hsl.h, hsl.s * 0.6, Math.min(hsl.l + 15, 80))
-    const doneEnd = hslToHex(endHue, hsl.s * 0.6, Math.min(hsl.l + 15, 80))
-    return `linear-gradient(90deg, ${doneStart}, ${doneEnd})`
-  }
-  if (status === 'upcoming') {
-    const upStart = hslToHex(hsl.h, hsl.s * 0.8, Math.min(hsl.l + 5, 70))
-    const upEnd = hslToHex(endHue, hsl.s * 0.8, Math.min(hsl.l + 5, 70))
-    return `linear-gradient(90deg, ${upStart}, ${upEnd})`
-  }
-  const endLight = hslToHex(endHue, Math.min(hsl.s, 85), Math.min(hsl.l + 10, 65))
-  return `linear-gradient(90deg, ${hexColor}, ${endLight})`
-}
-
-function resolveBarPhaseColor(row: Row, state: EmbossState): { color: string; idx: number } | null {
-  let phase: Row | undefined
-  if (row.type === 'phase') phase = row
-  else if (row.parentId) {
-    const parent = state.rows.find(r => r.id === row.parentId)
-    if (parent?.type === 'phase') phase = parent
-    else if (parent?.parentId) phase = state.rows.find(r => r.id === parent.parentId && r.type === 'phase')
-  }
-  if (!phase) return null
-  const phaseIdx = state.rows.filter(r => r.type === 'phase').indexOf(phase)
-  const idx = phaseIdx >= 0 ? phaseIdx : 0
-  return { color: phase.phaseColor || VIVID_PALETTE[idx % VIVID_PALETTE.length], idx }
-}
-
-function renderPhaseBar(row: Row, scale: Scale, state: EmbossState, container?: HTMLElement): HTMLElement {
-  const left = row.start * scale.dayWidth
-  const width = Math.max(row.duration * scale.dayWidth, 20)
-  const isPres = state.density === 'presentation'
-  const phaseH = isPres ? 7 : 5
-  const phaseR = isPres ? 4 : 3
-  const barTop = Math.round((scale.rowHeight - phaseH) / 2)
-  const isVivid = container?.classList.contains('emboss-vivid') ?? false
-
-  const bar = document.createElement('div')
-  bar.className = 'emboss-bar emboss-bar-phase'
-  bar.dataset.id = row.id
-  bar.dataset.type = 'phase'
-  bar.style.cssText = `left:${left}px;width:${width}px;top:${barTop}px;height:${phaseH}px;border-radius:${phaseR}px;`
-
-  // Vivid: inline color at 25% opacity. Grayscale: CSS default (--emboss-ink-4 at 25%).
-  if (isVivid) {
-    const phaseIdx = state.rows.filter(r => r.type === 'phase').findIndex(r => r.id === row.id)
-    const idx = phaseIdx >= 0 ? phaseIdx : 0
-    const color = row.phaseColor || VIVID_PALETTE[idx % VIVID_PALETTE.length]
-    bar.style.background = color
-    bar.style.opacity = '0.25'
-  }
-
-  // Phase label — below the thin bar
-  const label = document.createElement('div')
-  label.className = 'emboss-bar-label emboss-bar-label-phase'
-  label.style.fontSize = `${scale.labelSize}px`
-  label.textContent = row.name
-  bar.appendChild(label)
-
-  return bar
-}
-
 export const BAR_STYLES = `
 .emboss-bar {
   position: absolute;
@@ -256,6 +246,18 @@ export const BAR_STYLES = `
 .emboss-bar:focus {
   outline: none;
 }
+
+/* Milestone without a duration */
+.emboss-bar-diamond {
+  position: absolute;
+  inset: 20%;
+  box-sizing: border-box;
+  transform: rotate(45deg);
+  border: 2px solid var(--emboss-ink-4);
+  border-radius: 2px;
+  background: var(--emboss-surface);
+}
+.emboss-bar-point[data-status="done"] .emboss-bar-diamond { background: var(--emboss-ink-4); }
 
 /* Track — pill-shaped container behind fill, inherits bar's border-radius */
 .emboss-bar-track {
@@ -278,6 +280,7 @@ export const BAR_STYLES = `
   left: 0;
   height: 100%;
   z-index: 1;
+  overflow: hidden;
 }
 
 /* Glass highlight (::before) — top 2px, inset 4px, height 40% */
@@ -318,15 +321,21 @@ export const BAR_STYLES = `
 }
 
 /* Opacity states — theme-responsive via CSS variables */
-.emboss-bar[data-status="done"] {
+.emboss-bar[data-status="done"] > .emboss-bar-track,
+.emboss-bar[data-status="done"] > .emboss-bar-fill {
   opacity: var(--emboss-opacity-done, 0.45);
   transition: opacity 0.15s;
 }
-.emboss-bar[data-status="done"]:hover {
-  opacity: 0.65 !important;
+.emboss-bar[data-status="done"]:hover > .emboss-bar-track,
+.emboss-bar[data-status="done"]:hover > .emboss-bar-fill {
+  opacity: 0.65;
 }
 .emboss-bar[data-status="upcoming"] .emboss-bar-fill {
-  opacity: var(--emboss-opacity-upcoming, 0.5);
+  opacity: var(--emboss-opacity-upcoming, 0.2);
+}
+/* Not started is an outline, finished is a quiet full bar. So the two can be told apart. */
+.emboss-bar[data-status="upcoming"] > .emboss-bar-track {
+  background: transparent; box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--emboss-c1, var(--emboss-ink-3)) 70%, var(--emboss-ink-3));
 }
 
 /* Progress marker dot — 12px outer, 6px inner, z-index 2 so labels render above */
@@ -364,6 +373,10 @@ export const BAR_STYLES = `
   background: var(--emboss-ink-4);
 }
 
+/* On top of the name: only while pointing at the bar */
+.emboss-bar-marker-quiet { opacity: 0; }
+.emboss-bar:hover .emboss-bar-marker-quiet { opacity: 1; }
+
 /* Marker hover scale */
 .emboss-bar:hover .emboss-bar-marker {
   transform: translateY(-50%) scale(1.15);
@@ -380,31 +393,29 @@ export const BAR_STYLES = `
   z-index: 4;
 }
 
-/* Inside label — white text on fill, text-shadow for contrast (§9.2) */
+/* Inside label — the theme's own text color, readable on pale and faded bars */
 .emboss-bar-label-inside {
   left: 10px;
   right: 10px;
+  color: var(--emboss-ink);
+  font-weight: 500;
+}
+.emboss-dark .emboss-bar-label-inside { color: #fff; }
+.emboss-bar-label-under { z-index: 0; }
+
+/* The copy on the strong part of the bar */
+.emboss-bar-label-on-fill {
+  left: 10px;
   color: #fff;
   font-weight: 500;
   text-shadow: 0 1px 2px rgba(0,0,0,.2);
 }
-
-/* Dark mode: stronger text-shadow for contrast */
-.emboss-dark .emboss-bar-label-inside {
-  text-shadow: 0 1px 2px rgba(0,0,0,.4);
-}
-
-/* Upcoming 0% — fill covers full width, label white at 75% opacity in both themes */
-.emboss-bar-label-upcoming {
-  color: #fff;
-  opacity: 0.75;
-  text-shadow: 0 1px 2px rgba(0,0,0,.2);
-}
+.emboss-dark .emboss-bar-label-on-fill { text-shadow: 0 1px 2px rgba(0,0,0,.4); }
 
 /* Outside label — positioned right of bar, same vertical center */
 .emboss-bar-label-outside {
   left: calc(100% + 6px);
-  color: var(--emboss-ink-4);
+  color: var(--emboss-ink-3);
   max-width: 200px;
 }
 .emboss-dense .emboss-bar-label-outside { max-width: 160px; }
@@ -423,6 +434,14 @@ export const BAR_STYLES = `
   z-index: 5;
   cursor: ew-resize;
 }
+/* Easier to hit than the 3px you see: reaches to the end of the bar */
+.emboss-bar-handle::after {
+  content: '';
+  position: absolute;
+  inset: -40% -2px;
+}
+.emboss-bar-handle-left::after { left: -4px; }
+.emboss-bar-handle-right::after { right: -4px; }
 .emboss-bar:hover .emboss-bar-handle {
   opacity: 0.7;
 }
@@ -432,6 +451,10 @@ export const BAR_STYLES = `
 .emboss-bar-handle-right {
   right: 4px;
 }
+
+/* Read only — nothing to grab */
+.emboss-readonly .emboss-bar-handle { display: none; }
+.emboss-readonly .emboss-bar-marker { cursor: inherit; }
 
 /* ─── Minibar (dense mode progress indicator) ─────────────────────────── */
 
@@ -499,7 +522,7 @@ export const BAR_STYLES = `
 .emboss-presentation .emboss-bar-marker { width: 14px; height: 14px; }
 .emboss-presentation .emboss-bar-marker::before { width: 8px; height: 8px; }
 /* Bolder inside labels */
-.emboss-presentation .emboss-bar-label-inside {
+.emboss-presentation .emboss-bar-label-on-fill {
   text-shadow: 0 1px 3px rgba(0,0,0,0.25);
 }
 /* Phase bar slightly more visible in presentation */

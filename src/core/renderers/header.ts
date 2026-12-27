@@ -10,7 +10,7 @@
  */
 
 import type { Scale, EmbossState } from '../types'
-import { addDays, isWeekend, getMonthName, daysInMonth } from '../dates'
+import { addDays, isWeekend, getMonthName, daysInMonth, formatDate } from '../dates'
 
 export function renderHeader(scale: Scale, state: EmbossState): HTMLElement {
   switch (state.view) {
@@ -19,6 +19,14 @@ export function renderHeader(scale: Scale, state: EmbossState): HTMLElement {
     case 'month': return renderMonthHeader(scale, state)
     case 'quarter': return renderQuarterHeader(scale, state)
   }
+}
+
+/** The name of a month or quarter that stays in view while its part of the header scrolls past. */
+function staying(text: string): HTMLElement {
+  const el = document.createElement('span')
+  el.className = 'emboss-header-stays'
+  el.textContent = text
+  return el
 }
 
 function renderDayHeader(scale: Scale, state: EmbossState): HTMLElement {
@@ -45,7 +53,7 @@ function renderDayHeader(scale: Scale, state: EmbossState): HTMLElement {
       if (monthSpan) monthSpan.style.width = `${monthDayCount * scale.dayWidth}px`
       monthSpan = document.createElement('span')
       monthSpan.className = 'emboss-header-cell emboss-header-month'
-      monthSpan.textContent = `${getMonthName(month)} ${year}`
+      monthSpan.append(staying(`${getMonthName(month, false, state.locale)} ${year}`))
       topRow.appendChild(monthSpan)
       currentMonth = month
       monthDayCount = 0
@@ -55,7 +63,9 @@ function renderDayHeader(scale: Scale, state: EmbossState): HTMLElement {
     // Bottom row: day numbers
     const dayCell = document.createElement('span')
     dayCell.className = 'emboss-header-cell emboss-header-day'
-    if (isWeekend(date)) dayCell.classList.add('emboss-header-weekend')
+    const holiday = state.settings.holidays[formatDate(date)]
+    if (isWeekend(date) || holiday !== undefined) dayCell.classList.add('emboss-header-weekend')
+    if (holiday) dayCell.title = holiday
     dayCell.style.width = `${scale.dayWidth}px`
     dayCell.textContent = `${date.getDate()}`
     bottomRow.appendChild(dayCell)
@@ -92,7 +102,7 @@ function renderWeekHeader(scale: Scale, state: EmbossState): HTMLElement {
       if (monthSpan) monthSpan.style.width = `${monthDayCount * scale.dayWidth}px`
       monthSpan = document.createElement('span')
       monthSpan.className = 'emboss-header-cell emboss-header-month'
-      monthSpan.textContent = `${getMonthName(month)} ${year}`
+      monthSpan.append(staying(`${getMonthName(month, false, state.locale)} ${year}`))
       topRow.appendChild(monthSpan)
       currentMonth = month
       monthDayCount = 0
@@ -104,8 +114,10 @@ function renderWeekHeader(scale: Scale, state: EmbossState): HTMLElement {
       const weekCell = document.createElement('span')
       weekCell.className = 'emboss-header-cell emboss-header-week'
       weekCell.style.width = `${7 * scale.dayWidth}px`
+      // Days before the first Monday have no cell, so leave room for them
+      if (!bottomRow.childElementCount) weekCell.style.marginLeft = `${d * scale.dayWidth}px`
       const opts: Intl.DateTimeFormatOptions = { month: 'short', day: 'numeric' }
-      weekCell.textContent = date.toLocaleDateString('en-US', opts)
+      weekCell.textContent = date.toLocaleDateString(state.locale ?? 'en-US', opts)
       bottomRow.appendChild(weekCell)
     }
   }
@@ -123,6 +135,8 @@ function renderMonthHeader(scale: Scale, state: EmbossState): HTMLElement {
 
   const row = document.createElement('div')
   row.className = 'emboss-header-row'
+  const isPres = state.density === 'presentation'
+  let yearShown = false
 
   let currentMonth = -1
   let span: HTMLElement | null = null
@@ -136,7 +150,15 @@ function renderMonthHeader(scale: Scale, state: EmbossState): HTMLElement {
       if (span) span.style.width = `${dayCount * scale.dayWidth}px`
       span = document.createElement('span')
       span.className = 'emboss-header-cell emboss-header-month'
-      span.textContent = getMonthName(month, state.density === 'presentation')
+      // The year goes with the first month that has room for it, and with every January
+      const days = Math.min(new Date(date.getFullYear(), month + 1, 0).getDate() - date.getDate() + 1, scale.totalDays - d)
+      const letters = (days * scale.dayWidth - 12) / (isPres ? 8.2 : 7)
+      const short = getMonthName(month, false, state.locale)
+      const name = isPres ? getMonthName(month, true, state.locale) : short
+      const year = !yearShown || month === 0 ? ` ${date.getFullYear()}` : ''
+      const text = [name + year, short + year, name, short].find(t => t.length <= letters) ?? ''
+      if (year && text.endsWith(year)) yearShown = true
+      span.append(staying(text))
       row.appendChild(span)
       currentMonth = month
       dayCount = 0
@@ -178,7 +200,7 @@ function renderQuarterHeader(scale: Scale, state: EmbossState): HTMLElement {
       if (quarterSpan) quarterSpan.style.width = `${quarterDayCount * scale.dayWidth}px`
       quarterSpan = document.createElement('span')
       quarterSpan.className = 'emboss-header-cell emboss-header-quarter'
-      quarterSpan.textContent = `Q${quarter + 1} ${year}`
+      quarterSpan.append(staying(`Q${quarter + 1} ${year}`))
       topRow.appendChild(quarterSpan)
       currentQuarter = quarter
       quarterDayCount = 0
@@ -190,7 +212,7 @@ function renderQuarterHeader(scale: Scale, state: EmbossState): HTMLElement {
       if (monthSpan) monthSpan.style.width = `${monthDayCount * scale.dayWidth}px`
       monthSpan = document.createElement('span')
       monthSpan.className = 'emboss-header-cell emboss-header-month'
-      monthSpan.textContent = getMonthName(month)
+      monthSpan.append(staying(getMonthName(month, false, state.locale)))
       bottomRow.appendChild(monthSpan)
       currentMonth = month
       monthDayCount = 0
@@ -237,6 +259,8 @@ export const HEADER_STYLES = `
   box-sizing: border-box;
   flex-shrink: 0;
 }
+.emboss-header-cell:has(.emboss-header-stays) { overflow: clip; }
+.emboss-header-stays { position: sticky; left: 6px; }
 .emboss-header-row-top {
   border-bottom: 1px solid var(--emboss-border);
 }
@@ -247,12 +271,12 @@ export const HEADER_STYLES = `
   font-size: 10px;
 }
 .emboss-header-day {
+  color: var(--emboss-ink-2);
   justify-content: center;
   padding: 0;
 }
 .emboss-header-weekend {
-  color: var(--emboss-ink-4);
-  opacity: 0.6;
+  color: var(--emboss-ink-3);
 }
 .emboss-header-quarter {
   font-weight: 600;

@@ -28,8 +28,9 @@ export function isWeekend(date: Date): boolean {
   return day === 0 || day === 6
 }
 
+// The day where the person is, not in UTC
 export function formatDate(date: Date): string {
-  return date.toISOString().slice(0, 10)
+  return [date.getFullYear(), date.getMonth() + 1, date.getDate()].map(n => String(n).padStart(2, '0')).join('-')
 }
 
 export function parseDate(str: string): Date {
@@ -55,7 +56,8 @@ const MONTH_NAMES = [
   'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
 ]
 
-export function getMonthName(month: number, full = false): string {
+export function getMonthName(month: number, full = false, locale?: string): string {
+  if (locale) return new Intl.DateTimeFormat(locale, { month: full ? 'long' : 'short' }).format(new Date(2026, month, 1))
   if (full) {
     return ['January', 'February', 'March', 'April', 'May', 'June',
       'July', 'August', 'September', 'October', 'November', 'December'][month]

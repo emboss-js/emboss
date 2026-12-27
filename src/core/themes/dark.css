@@ -29,3 +29,22 @@
   /* Spec §6: dark theme does not override fills or opacities —
      same grayscale fills read well against dark track (#2a2d36) */
 }
+
+/* The free chart: the same embossed paper, at night */
+.emboss-dark:where(:not(.emboss-organize)) {
+  --emboss-bg: #1a1815;
+  --emboss-surface: var(--emboss-bg);
+  --emboss-surface-2: var(--emboss-bg);
+  --emboss-border: color-mix(in srgb, var(--emboss-ink) 10%, var(--emboss-bg));
+
+  --emboss-ink: #f0ebe4;
+  --emboss-ink-2: #e3ddd4;
+  --emboss-ink-3: #b5aca0;
+  --emboss-ink-4: #8f8679;
+  --emboss-ink-5: #4a443c;
+
+  --emboss-track: color-mix(in srgb, var(--emboss-ink-3) 13%, var(--emboss-bg));
+  --emboss-light: rgba(255, 255, 255, 0.09);
+  --emboss-shade: rgba(0, 0, 0, 0.6);
+  --emboss-fill-active: linear-gradient(#cdc6bb, #cdc6bb);
+}

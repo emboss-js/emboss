@@ -6,11 +6,11 @@
  * Dot: 8px circle, solid, centered on line top, z-index 25
  * Ring: 16px, 15% opacity, pulses scale(1)→scale(1.6) over 2s infinite
  * Glow: ~40px column, 4% opacity, z-index 1
- * Label: "TODAY" monospace, 8px, above dot
+ * Label: "TODAY" monospace, 8px, in the header above the line (month view)
  */
 
 import type { EmbossExtension, Scale, EmbossState } from '../../core/types'
-import { daysBetween } from '../../core/dates'
+import { daysBetween, startOfDay } from '../../core/dates'
 
 export const todayMarker: EmbossExtension = {
   name: 'today-marker',
@@ -18,17 +18,23 @@ export const todayMarker: EmbossExtension = {
 
   init(emboss) {
     let col: HTMLElement | null = null
+    // The word sits in the header: above the line it would be cut off by the scrolling area
+    const label = document.createElement('div')
+    label.className = 'emboss-today-label'
+    label.textContent = (emboss as any).options?.words?.today ?? 'Today'
 
     emboss.on('afterRender', (container: HTMLElement, scale: Scale, _state: EmbossState) => {
       const body = container.querySelector('.emboss-body') as HTMLElement | null
       if (!body) return
 
-      const todayOffset = daysBetween(scale.startDate, new Date())
+      // From the start of the day: daysBetween rounds, so after noon the line would stand on tomorrow
+      const todayOffset = daysBetween(scale.startDate, startOfDay((emboss as any).options?.today ?? new Date()))
       const x = todayOffset * scale.dayWidth
 
       // Skip if today is outside visible range
       if (todayOffset < 0 || todayOffset > scale.totalDays) {
         if (col) { col.remove(); col = null }
+        label.remove()
         return
       }
 
@@ -41,9 +47,15 @@ export const todayMarker: EmbossExtension = {
           <div class="emboss-today-line"></div>
           <div class="emboss-today-ring"></div>
           <div class="emboss-today-dot"></div>
-          <div class="emboss-today-label">Today</div>
         `
       }
+
+      // Only where there is room: a header with two rows has a date in that spot
+      const header = container.querySelector('.emboss-header-inner')
+      if (header?.childElementCount === 1) {
+        label.style.left = `${x}px`
+        header.appendChild(label)
+      } else label.remove()
 
       // Position and size
       col.style.cssText = `left:${x - 20}px;width:40px;height:${body.scrollHeight}px;`
@@ -61,16 +73,12 @@ export const todayMarker: EmbossExtension = {
     .emboss-today-line { position: absolute; top: 0; bottom: 0; left: 50%; width: 1.5px; background-color: var(--emboss-today, #ef4444); opacity: 0.5; transform: translateX(-50%); z-index: 20; }
     .emboss-today-dot { position: absolute; top: 6px; left: 50%; width: 8px; height: 8px; background-color: var(--emboss-today, #ef4444); border-radius: 50%; transform: translate(-50%, -50%); z-index: 25; }
     .emboss-today-ring { position: absolute; top: 6px; left: 50%; width: 16px; height: 16px; border-radius: 50%; background-color: rgba(239,68,68, 0.15); z-index: 24; animation: emboss-pulse 2s ease-in-out infinite; transform: translate(-50%, -50%); }
-    .emboss-today-label { position: absolute; top: -14px; left: 50%; transform: translateX(-50%); font-size: 8px; font-weight: 700; color: var(--emboss-today, #ef4444); letter-spacing: 0.6px; text-transform: uppercase; font-family: monospace; z-index: 25; white-space: nowrap; }
-    .emboss-dark .emboss-today-line { background-color: var(--emboss-today, #f87171); }
-    .emboss-dark .emboss-today-dot { background-color: var(--emboss-today, #f87171); }
-    .emboss-dark .emboss-today-glow { background-color: var(--emboss-today, #f87171); }
-    .emboss-dark .emboss-today-label { color: var(--emboss-today, #f87171); }
+    .emboss-header-inner { position: relative; }
+    .emboss-today-label { position: absolute; bottom: 0; transform: translateX(-50%); font-size: 8px; font-weight: 700; color: color-mix(in srgb, var(--emboss-today, #ef4444) 85%, var(--emboss-ink, #1a1d23)); letter-spacing: 0.6px; text-transform: uppercase; font-family: monospace; z-index: 25; white-space: nowrap; }
+    .emboss:not(.emboss-organize) :is(.emboss-today-glow, .emboss-today-ring) { display: none; }
     @keyframes emboss-pulse { 0%, 100% { transform: translate(-50%, -50%) scale(1); opacity: 0.15; } 50% { transform: translate(-50%, -50%) scale(1.6); opacity: 0.05; } }
     /* Dense mode: simplified today marker — just thin line + small dot */
-    .emboss-dense .emboss-today-ring { display: none !important; }
-    .emboss-dense .emboss-today-label { display: none !important; }
-    .emboss-dense .emboss-today-glow { display: none; }
+    .emboss-dense :is(.emboss-today-ring, .emboss-today-glow) { display: none; }
     .emboss-dense .emboss-today-dot { width: 6px; height: 6px; }
     .emboss-dense .emboss-today-line { width: 1px; }
     /* Presentation mode: more prominent */
